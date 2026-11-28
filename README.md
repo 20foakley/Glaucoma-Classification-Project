@@ -79,7 +79,7 @@ Every model is trained with `train_fusion.py`, so models with different inputs a
 | File | What it does |
 |---|---|
 | `src/models/branch_encoders.py` | One encoder per input: ResNet-18 from scratch for `rnflt` (1 channel), MLP for `tab` (12 features) |
-| `src/models/fusion.py` | `FusionModel`: the encoders plus a fusion head (`single` so far; `gmu` and `concat` are next) |
+| `src/models/fusion.py` | `FusionModel`: the encoders plus a fusion head: `single`, `concat` (project each branch to 128, concatenate, MLP) or `gmu` (gated multimodal unit: a softmax gate weights each branch's 128-d projection; gates saved as `gate_<branch>`). `--p_drop` randomly drops a branch during training (modality dropout) |
 | `scripts/train_fusion.py` | Trains encoders and head end to end for one seed; writes val/test predictions and a checkpoint |
 | `scripts/late_fusion.py` | Averages the probabilities of already trained models, seed by seed |
 | `scripts/summarize.py` | Seed mean ± SD, seed-ensemble AUROC with 95% bootstrap CI, ECE, per-race AUROC, paired bootstrap test against `--ref` |
@@ -92,11 +92,17 @@ Run 5 seeds of each model, then late fusion and the summary:
 for s in 0 1 2 3 4; do
   PYTHONPATH=. python scripts/train_fusion.py --fusion single --branches rnflt --seed $s
   PYTHONPATH=. python scripts/train_fusion.py --fusion single --branches tab   --seed $s
+  PYTHONPATH=. python scripts/train_fusion.py --fusion concat --branches rnflt tab --seed $s
+  PYTHONPATH=. python scripts/train_fusion.py --fusion gmu    --branches rnflt tab --seed $s
 done
 python scripts/late_fusion.py --inputs single_rnflt single_tab --name late_rnflt+tab
-PYTHONPATH=. python scripts/summarize.py --ref single_tab   --out results/summary_ref_tab.csv
-PYTHONPATH=. python scripts/summarize.py --ref single_rnflt --out results/summary_ref_rnflt.csv
+PYTHONPATH=. python scripts/summarize.py --ref late_rnflt+tab   --out results/summary_ref_late.csv
+PYTHONPATH=. python scripts/summarize.py --ref concat_rnflt+tab --out results/summary_ref_concat.csv
+PYTHONPATH=. python scripts/summarize.py --ref single_tab       --out results/summary_ref_tab.csv
+PYTHONPATH=. python scripts/summarize.py --ref single_rnflt     --out results/summary_ref_rnflt.csv
 ```
+
+Each summary file has the same rows; only the paired-test columns (`diff_vs_ref`, `p_vs_ref`) change with `--ref`. Each run takes about 1–2 minutes.
 
 ### Processed files (`data/processed/`)
 
@@ -148,7 +154,7 @@ Val AUROC is noisy (±≈0.05).
 
 ## Results (test, n = 900)
 
-From `results/summary_ref_tab.csv` and `results/summary_ref_rnflt.csv`. Deep models: 5 seeds each. "Ensemble" averages the 5 seeds' probabilities; CIs are 95% percentile bootstrap (2000 resamples).
+From `results/summary_ref_*.csv`. Deep models: 5 seeds each. "Ensemble" averages the 5 seeds' probabilities; CIs are 95% percentile bootstrap (2000 resamples).
 
 | Model | Ensemble AUROC [95% CI] | ECE | Test AUROC, seed mean ± SD | Val AUROC, seed mean |
 |---|---|---|---|---|
@@ -156,7 +162,9 @@ From `results/summary_ref_tab.csv` and `results/summary_ref_rnflt.csv`. Deep mod
 | Logistic regression (no age) | 0.808 [0.779, 0.836] | 0.070 | – | 0.784 |
 | `single_rnflt` (ResNet-18 on RNFLT) | 0.842 [0.815, 0.867] | 0.069 | 0.835 ± 0.005 | 0.826 |
 | `single_tab` (MLP on 12 features) | 0.844 [0.818, 0.868] | 0.074 | 0.842 ± 0.003 | 0.808 |
-| **`late_rnflt+tab`** (average of the two) | **0.864 [0.840, 0.887]** | **0.042** | 0.861 ± 0.002 | 0.843 |
+| `concat_rnflt+tab` (concatenation, end to end) | 0.855 [0.830, 0.879] | 0.058 | 0.850 ± 0.001 | 0.835 |
+| `gmu_rnflt+tab` (GMU, end to end) | 0.860 [0.836, 0.885] | **0.032** | 0.851 ± 0.003 | 0.837 |
+| **`late_rnflt+tab`** (average of the two single models) | **0.864 [0.840, 0.887]** | 0.042 | 0.861 ± 0.002 | 0.843 |
 
 Paired bootstrap tests (same 900 patients):
 
@@ -164,6 +172,13 @@ Paired bootstrap tests (same 900 patients):
 |---|---|---|
 | late fusion − `single_tab` | +0.020 [+0.004, +0.036] | 0.016 |
 | late fusion − `single_rnflt` | +0.022 [+0.013, +0.032] | < 0.001 |
+| GMU − `single_tab` | +0.016 [−0.003, +0.035] | 0.093 |
+| GMU − `single_rnflt` | +0.018 [+0.005, +0.032] | 0.002 |
+| concat − `single_tab` | +0.011 [−0.008, +0.031] | 0.29 |
+| concat − `single_rnflt` | +0.013 [+0.002, +0.025] | 0.024 |
+| GMU − concat | +0.005 [−0.003, +0.013] | 0.22 |
+| GMU − late fusion | −0.004 [−0.014, +0.006] | 0.45 |
+| concat − late fusion | −0.009 [−0.018, 0.000] | 0.061 |
 | `single_tab` − `single_rnflt` | +0.002 [−0.022, +0.028] | 0.87 |
 | logistic regression (12) − `single_tab` | −0.023 [−0.037, −0.010] | 0.002 |
 
@@ -173,9 +188,24 @@ AUROC by race (ensemble, test):
 |---|---|---|---|
 | `single_rnflt` | 0.866 | 0.787 | 0.852 |
 | `single_tab` | 0.880 | 0.790 | 0.868 |
+| `concat_rnflt+tab` | 0.885 [0.848, 0.922] | 0.795 [0.744, 0.843] | 0.875 [0.836, 0.910] |
+| `gmu_rnflt+tab` | 0.888 [0.849, 0.926] | 0.804 [0.755, 0.851] | 0.871 [0.830, 0.906] |
 | `late_rnflt+tab` | 0.892 [0.854, 0.926] | 0.803 [0.753, 0.849] | 0.885 [0.847, 0.918] |
 
-Late fusion beats both single-input models and is the best calibrated, but every model is weakest for Black patients, and fusion does not close that gap.
+GMU gate weights (test, 5 seeds pooled):
+
+| Group | mean `gate_rnflt` (`gate_tab` = 1 − this) |
+|---|---|
+| All patients | 0.45–0.59 per seed |
+| Glaucoma / healthy | 0.73 / 0.30 |
+| Asian / Black / White | 0.50 / 0.60 / 0.49 |
+
+Takeaways:
+
+- Every fusion model significantly beats RNFLT alone; only late fusion also significantly beats tabular alone.
+- The learned fusion heads (GMU, concat) do not beat simply averaging two separately trained models; GMU vs concat is not significant. GMU is the best calibrated model (ECE 0.032).
+- The GMU gates are close to all-or-nothing and mostly follow the predicted class (RNFLT for glaucoma-looking eyes, tabular for healthy-looking ones), so they act as part of the classifier rather than as a clean measure of which input the model trusts. Leave-one-out runs with `--p_drop` are the next step for measuring each input's contribution.
+- Every model is weakest for Black patients (≈0.80 vs ≈0.87–0.89), and fusion does not close that gap.
 
 ## Repository layout
 
