@@ -72,6 +72,8 @@ Run from the repo root. Scripts that import `src` need `PYTHONPATH=.` (or use `p
 | 14. Split check | `PYTHONPATH=. python scripts/split_check.py --model logreg` | Split description, severity mix, repeated CV noise band (`results/split_check_*.txt`) |
 | 15. Gate analysis | `PYTHONPATH=. python scripts/analyze_gates.py --model gmu_rnflt+tab --split val` | Gates vs uncertainty, severity, scan quality, race, within label (`results/gates_*.txt`) |
 | 16. Input ablation | `PYTHONPATH=. python scripts/ablate_inputs.py --model gmu_rnflt+tab --split val` | Reliance on each input vs the gates (`results/ablate_*.txt`) |
+| 17. Fairness | `PYTHONPATH=. python scripts/fairness.py` | Per-race AUROC, calibration, error rates at a val threshold, severity-matched AUROC, per-race paired tests (`results/fairness_*.txt`) |
+| 18. Uncertainty | `PYTHONPATH=. python scripts/uncertainty.py` | Which signal flags wrong predictions, accuracy when abstaining, who gets deferred (`results/uncertainty_*.txt`, `results/figures/risk_coverage_test.png`) |
 
 Steps 5–7 must run before `GFDataset` can be used.
 
@@ -139,7 +141,22 @@ for m in gmu_rnflt+tab gmu_rnflt+tab_pd15 concat_rnflt+tab; do
 done
 ```
 
-Develop on val; run `--split test` once at the end. The per-patient tables (`results/gates_*.csv`, `results/ablate_*.csv`) are git-ignored.
+The same loops with `--split test` (and `_test.txt` file names) give the final numbers below. The per-patient tables (`results/gates_*.csv`, `results/ablate_*.csv`) are git-ignored.
+
+### Fairness and uncertainty (steps 17–18)
+
+Both run on the best model, `late_oct3d+rnflt+tab`, using the prediction files only (no training). Any decision threshold is chosen on **val** (Youden's J) and then applied to test.
+
+`fairness.py` reports, per race: AUROC with CI, ECE, mean predicted probability vs the glaucoma rate, TPR / FNR / FPR / PPV at the val threshold, a within-group bootstrap CI for each group's AUROC gap vs everyone else, AUROC at matched severity (healthy eyes vs glaucoma eyes of one severity), scan quality, a calibration table, paired tests per race against `--refs` (default `late_rnflt+tab cnn3d`), and AUROC by race for each single-input model the fusion averages (`--parts`, default `cnn3d single_rnflt single_tab`).
+
+`uncertainty.py` compares four signals for flagging wrong predictions: prediction **entropy**, **margin** (distance to the val threshold), **seed_sd** (disagreement across the 5 seeds) and **modality_sd** (disagreement between the 3D, RNFLT and tabular models). The best signal is picked on val and reported on test, together with accuracy and AUROC when the model abstains on the most uncertain cases, and the share of each race deferred.
+
+```bash
+PYTHONPATH=. python scripts/fairness.py    | tee results/fairness_late_oct3d+rnflt+tab_test.txt
+PYTHONPATH=. python scripts/uncertainty.py | tee results/uncertainty_late_oct3d+rnflt+tab_test.txt
+```
+
+`uncertainty.py` imports helpers from `scripts/fairness.py`, so it also needs `PYTHONPATH=.`. The per-patient tables (`results/fairness_*.csv`, `results/uncertainty_*.csv`) are git-ignored.
 
 ### Processed files (`data/processed/`)
 
@@ -254,32 +271,94 @@ GMU gate weights (test, 5 seeds pooled):
 | Glaucoma / healthy | 0.73 / 0.30 |
 | Asian / Black / White | 0.50 / 0.60 / 0.49 |
 
-### Gates vs actual reliance (val, n = 300, 5 seeds)
+### Gates vs actual reliance (val n = 300 / test n = 900, 5 seeds)
 
-From `results/ablate_*_val.txt` and `results/gates_*_val.txt`. "Without X": input X replaced by its training-set mean. Test has not been run yet.
+From `results/ablate_*_{val,test}.txt` and `results/gates_*_{val,test}.txt`. "Without X": input X replaced by its training-set mean. AUROCs here are per-seed means. Every val finding repeats on test.
 
-| | GMU | GMU + modality dropout | Concat |
+| | GMU (val / test) | GMU + modality dropout (val / test) | Concat (val / test) |
 |---|---|---|---|
-| Val AUROC, full model | 0.837 | 0.842 | 0.835 |
-| without RNFLT | **0.717** | 0.796 | 0.800 |
-| without tabular | 0.823 | 0.833 | 0.807 |
-| Actual RNFLT share of the effect | 0.82 | 0.77 | 0.64 |
-| Mean `gate_rnflt` | 0.56 | 0.73 | – |
-| Spearman(gate, share), per-seed mean ± SD | 0.45 ± 0.20 | 0.41 ± 0.13 | – |
-| … healthy eyes only | **0.07** ± 0.19 | 0.32 ± 0.21 | – |
-| … glaucoma eyes only | 0.67 ± 0.15 | 0.59 ± 0.08 | – |
-| Mean \|gate − share\| | 0.33 | 0.19 | – |
-| Mean `gate_rnflt` after RNFLT is removed | 0.56 → 0.77 (more weight on the removed input) | 0.73 → 0.54 (weight moves away) | – |
+| AUROC, full model | 0.837 / 0.851 | 0.842 / 0.853 | 0.835 / 0.850 |
+| without RNFLT | **0.717 / 0.746** | 0.796 / 0.824 | 0.800 / 0.827 |
+| without tabular | 0.823 / 0.837 | 0.833 / 0.845 | 0.807 / 0.819 |
+| Actual RNFLT share of the effect | 0.82 / 0.84 | 0.77 / 0.80 | 0.64 / 0.69 |
+| Mean `gate_rnflt` | 0.56 / 0.53 | 0.73 / 0.71 | – |
+| Spearman(gate, share), per-seed mean | 0.45 / 0.42 | 0.41 / 0.36 | – |
+| … healthy eyes only | **0.07 / 0.04** | 0.32 / 0.30 | – |
+| … glaucoma eyes only | 0.67 / 0.66 | 0.59 / 0.54 | – |
+| Mean \|gate − share\| | 0.33 / 0.36 | 0.19 / 0.20 | – |
+| Mean `gate_rnflt` after RNFLT is removed | 0.56 → 0.77 / 0.53 → 0.77 (more weight on the removed input) | 0.73 → 0.54 / 0.71 → 0.54 (weight moves away) | – |
 
-Mean `gate_rnflt` vs actual RNFLT share, by race (plain GMU, val):
+Mean `gate_rnflt` vs actual RNFLT share, by race (plain GMU):
 
-| | Healthy: gate | Healthy: share | Glaucoma: gate | Glaucoma: share |
+| | Healthy: gate (val / test) | Healthy: share | Glaucoma: gate | Glaucoma: share |
 |---|---|---|---|---|
-| Asian | 0.29 | 0.83 | 0.70 | 0.84 |
-| Black | **0.43** | 0.83 | 0.75 | 0.85 |
-| White | 0.29 | 0.76 | 0.73 | 0.79 |
+| Asian | 0.29 / 0.26 | 0.83 / 0.85 | 0.70 / 0.75 | 0.84 / 0.88 |
+| Black | **0.43 / 0.39** | 0.83 / 0.83 | 0.75 / 0.73 | 0.85 / 0.87 |
+| White | 0.29 / 0.28 | 0.76 / 0.81 | 0.73 / 0.69 | 0.79 / 0.82 |
 
-Uncertainty (plain GMU, val): prediction entropy flags wrong predictions with AUROC 0.75, gate entropy 0.70, seed disagreement 0.69. Within glaucoma eyes the gate tracks prediction confidence (Spearman with entropy −0.83); within healthy eyes it does not (+0.13).
+The plain GMU's gate also differs between seeds (mean `gate_rnflt` 0.45–0.59 on test), and it rises with severity among glaucoma eyes (mild 0.66, moderate 0.72, severe 0.88, test). The scans with the most missing RNFLT pixels get the *highest* RNFLT gate and share (glaucoma eyes, worst quality quartile: gate 0.85, share 0.89, test), the opposite of what a reliability gate should do.
+
+Uncertainty (plain GMU): prediction entropy flags wrong predictions with AUROC 0.75 (val) / 0.75 (test), seed disagreement 0.69 / 0.75, gate entropy 0.70 / 0.72. Within glaucoma eyes the gate tracks prediction confidence (Spearman with entropy −0.83 val, −0.84 test); within healthy eyes only weakly (+0.13 / +0.17).
+
+### Fairness (best model `late_oct3d+rnflt+tab`, test)
+
+From `results/fairness_late_oct3d+rnflt+tab_test.txt`. Test has 300 patients per race. Threshold 0.469 (Youden's J on val).
+
+| | Glaucoma rate | AUROC [95% CI] | ECE | Mean predicted prob | TPR | FNR (missed) | FPR (false alarm) |
+|---|---|---|---|---|---|---|---|
+| Asian | 0.48 | 0.899 [0.861, 0.932] | 0.090 | 0.52 | 0.81 | 0.19 | 0.15 |
+| Black | 0.63 | **0.812** [0.763, 0.858] | 0.053 | 0.60 | 0.80 | 0.21 | **0.30** |
+| White | 0.52 | 0.894 [0.856, 0.926] | 0.106 | 0.53 | 0.80 | 0.20 | 0.19 |
+
+AUROC gap vs everyone else (bootstrap within each group): Black −0.084 [−0.139, −0.033], Asian +0.042 [−0.007, +0.087], White +0.034 [−0.012, +0.077]. TPR differs by at most 0.011 between groups; FPR by 0.146.
+
+AUROC at matched severity (healthy eyes vs glaucoma eyes of one severity, same race):
+
+| | Mild | Moderate | Severe | Glaucoma eyes (mild / moderate / severe) |
+|---|---|---|---|---|
+| Asian | 0.863 | 0.878 | 0.990 | 64 / 45 / 35 |
+| Black | **0.738** | **0.827** | 0.952 | 91 / 56 / 43 |
+| White | 0.854 | 0.924 | 0.953 | 79 / 45 / 31 |
+
+The severity mix is similar across races (44–51% mild), and so is scan quality (median `zero_frac` 0.024–0.025).
+
+AUROC by race for each input of the late fusion, and the mean predicted probability for healthy eyes:
+
+| | 3D OCT | RNFLT | Tabular | Fused | Healthy eyes: 3D / RNFLT / tabular prob |
+|---|---|---|---|---|---|
+| Asian | 0.873 | 0.866 | 0.880 | 0.899 | 0.32 / 0.28 / 0.39 |
+| Black | 0.804 | 0.787 | 0.790 | 0.812 | **0.39 / 0.41** / 0.42 |
+| White | 0.872 | 0.852 | 0.868 | 0.894 | 0.29 / 0.29 / 0.42 |
+
+Does the best model help each group? (paired, test)
+
+| | All | Asian | Black | White |
+|---|---|---|---|---|
+| vs `late_rnflt+tab` | +0.008 (p 0.011) | +0.007 (p 0.22) | +0.010 (p 0.11) | +0.009 (p 0.10) |
+| vs `cnn3d` | +0.019 (p 0.003) | +0.026 (p 0.007) | +0.009 (p 0.45) | +0.022 (p 0.041) |
+
+### Uncertainty (best model `late_oct3d+rnflt+tab`, test)
+
+From `results/uncertainty_late_oct3d+rnflt+tab_test.txt`. 182 of 900 test predictions are wrong at the val threshold.
+
+| Signal (AUROC for flagging wrong predictions) | Val | Test |
+|---|---|---|
+| Prediction entropy | **0.718** | **0.742** |
+| Margin to the threshold | 0.701 | 0.738 |
+| Disagreement between modalities (`modality_sd`) | 0.683 | 0.640 |
+| Disagreement between seeds (`seed_sd`) | 0.573 | 0.661 |
+
+Abstaining on the most uncertain cases by entropy:
+
+| Coverage | Accuracy | AUROC | Share of Black patients deferred |
+|---|---|---|---|
+| 100% | 0.798 | 0.872 | 0.00 |
+| 90% | 0.817 | 0.886 | 0.10 |
+| 80% | 0.842 | 0.903 | 0.21 |
+| 70% | 0.871 | 0.919 | 0.31 |
+| 50% | 0.920 | 0.949 | 0.49 |
+
+Entropy flags errors less well for Black patients (AUROC 0.683, 72 errors) than for Asian (0.771, 52 errors) or White patients (0.785, 58 errors). Curves for all four signals: `results/figures/risk_coverage_test.png`.
 
 The ablation replaces an input with an average the model never saw in training, so "effect" partly measures the model's reaction to an unusual input; the comparison between models and between gate and share is still like for like.
 
@@ -290,12 +369,17 @@ Takeaways:
 - Every fusion model significantly beats RNFLT alone; of the 2D models, only late fusion also significantly beats tabular alone.
 - The learned fusion heads (GMU, concat) do not beat simply averaging separately trained models; GMU vs concat is not significant, and modality dropout does not change GMU's accuracy.
 - Calibration: the 3D CNN alone is best (ECE 0.028); averaging it with the tabular model raises ECE (3D + tab 0.070).
-- **GMU gates are not faithful explanations.** They are close to all-or-nothing and follow the predicted class (RNFLT for glaucoma-looking eyes, tabular for healthy-looking ones), but input ablation shows the plain GMU relies on RNFLT for about 80% of its decision in every group. For healthy eyes the gate (≈0.29) and the actual reliance (≈0.83) are unrelated (Spearman 0.07), and removing RNFLT moves the gate *towards* RNFLT.
+- **GMU gates are not faithful explanations** (val and test agree). They are close to all-or-nothing and follow the predicted class (RNFLT for glaucoma-looking eyes, tabular for healthy-looking ones), but input ablation shows the plain GMU relies on RNFLT for about 80% of its decision in every group. For healthy eyes the gate (≈0.28) and the actual reliance (≈0.83) are unrelated (Spearman 0.07 val, 0.04 test), and removing RNFLT moves the gate *towards* RNFLT.
 - The higher `gate_rnflt` for healthy Black eyes (0.43 vs 0.29) does not correspond to any difference in actual reliance (share 0.83 for both), so it should not be read as the model treating Black patients differently.
 - **Modality dropout** does not change accuracy but makes the model more robust to a missing RNFLT input (val AUROC 0.796 vs 0.717 without RNFLT) and brings the gates closer to actual reliance (mean gap 0.19 vs 0.33; the gate now moves away from a removed input). Agreement is still only moderate (Spearman ≈ 0.4).
 - Concat uses the two inputs more evenly (RNFLT share 0.64); removing either costs about 0.03 val AUROC.
 - The `prob_no_<branch>` leave-one-out agreement (Spearman 0.99) is built into the GMU's linear head and is not evidence of faithfulness.
-- Every model is weakest for Black patients (≈0.80–0.81 vs ≈0.87–0.90), and fusion does not close that gap.
+- **Every model is weakest for Black patients** (≈0.80–0.81 vs ≈0.87–0.90), and fusion does not close that gap. For the best model the gap is significant (−0.084 [−0.139, −0.033]).
+- **The gap is false alarms, not missed glaucoma.** At the val threshold the best model catches glaucoma equally well in every group (TPR 0.80–0.81) but flags 30% of healthy Black eyes vs 15–19% of others. Equal opportunity holds; equalized odds does not.
+- **Severity mix and scan quality do not explain the gap.** Both are similar across races, and Black is still lower at matched mild (0.74 vs 0.85–0.86) and moderate (0.83 vs 0.88–0.92) severity; only severe glaucoma is detected equally well.
+- **Each input shows the same gap on its own** (3D OCT 0.80, RNFLT 0.79, tabular 0.79 for Black patients), and the imaging models give healthy Black eyes higher glaucoma probabilities. Because every input fails on the same patients, no way of fusing them can fix it. Adding 2D + tabular to the 3D CNN helps Asian (+0.026) and White (+0.022) patients significantly but not Black patients (+0.009, p = 0.45).
+- **Uncertainty: plain prediction entropy is the best error signal** (test AUROC 0.74). Disagreement between modalities (0.64) and between seeds (0.66) are weaker. Abstaining on the 20% most uncertain cases raises accuracy from 0.80 to 0.84 and AUROC from 0.872 to 0.903.
+- **Abstention does not help the group that needs it.** Black patients are deferred only in proportion (21% at 80% coverage) despite having the most errors, because their errors are confident: entropy flags them worse (0.68 vs 0.77–0.79).
 - The official test set is easier than held-out CV folds for both logistic regression and gradient boosting (`results/split_check_*.txt`), so absolute test AUROCs are likely a few points optimistic; model comparisons are paired on the same patients and unaffected.
 
 ## Repository layout
@@ -314,7 +398,8 @@ GRAFT-Glaucoma/
 ├── configs/         # experiment configs (YAML)
 ├── notebooks/       # exploration (clear outputs before committing)
 ├── results/         # figures, summary_ref_*.csv, *.txt analysis summaries; preds/, checkpoints/,
-│                    #   gates_*.csv and ablate_*.csv are per-patient and git-ignored
+│                    #   gates_*.csv, ablate_*.csv, fairness_*.csv and uncertainty_*.csv
+│                    #   are per-patient and git-ignored
 ├── weights/         # NOT in git: pretrained weights (e.g. RETFound)
 └── requirements.txt
 ```

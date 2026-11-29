@@ -37,3 +37,5 @@ lightning_logs/
 # per-patient gate tables from analyze_gates.py
 results/gates_*.csv
 results/ablate_*.csv
+results/fairness_*.csv
+results/uncertainty_*.csv

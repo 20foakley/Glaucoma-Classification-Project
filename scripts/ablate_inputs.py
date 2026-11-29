@@ -31,7 +31,6 @@ def parse_model(name):
 
 @torch.no_grad()
 def train_means(branches):
-    """Mean training input per branch: the 'no information' replacement."""
     dl = DataLoader(GFDataset("train", modalities=tuple(branches)), batch_size=256, num_workers=0)
     sums: dict[str, torch.Tensor] = {}
     n = 0
@@ -89,7 +88,7 @@ def main():
                     xa[b] = base[b].expand_as(x[b])
                     la, ga = model(xa)
                     part[f"logit_no_{b}"] = la.cpu().numpy()
-                    if ga is not None:              # gate on the ablated branch after ablation
+                    if ga is not None:
                         part[f"gate_{b}_when_no_{b}"] = ga[:, branches.index(b)].cpu().numpy()
                 rows.append(pd.DataFrame(part))
     d = pd.concat(rows, ignore_index=True)

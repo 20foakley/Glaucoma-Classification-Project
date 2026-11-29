@@ -85,7 +85,7 @@ def main():
 
     print(f"   same fold models on the fixed test set: mean {ft.mean():.3f}  std {ft.std():.3f}")
 
-    n_ho = len(pool) / args.folds          # patients per held-out fold: the size fa.std() was measured at
+    n_ho = len(pool) / args.folds
 
     for name, auc, n in [("val", val_auc, len(va)), ("test", test_auc, len(te))]:
         half = 1.645 * fa.std() * np.sqrt(n_ho / n)
