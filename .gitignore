@@ -33,3 +33,7 @@ lightning_logs/
 .DS_Store
 .vscode/
 .idea/
+
+# per-patient gate tables from analyze_gates.py
+results/gates_*.csv
+results/ablate_*.csv
