@@ -15,6 +15,7 @@ from sklearn.metrics import roc_auc_score
 from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader, TensorDataset
 
+from evaluation.metrics import bootstrap_auroc_ci
 from scripts.image_alignment import (
     image_indices_from_features,
     validate_image_feature_order,
@@ -90,27 +91,6 @@ def _ece(labels: np.ndarray, probabilities: np.ndarray, bins: int = 10) -> float
             confidence = np.mean(np.maximum(probabilities[in_bin], 1 - probabilities[in_bin]))
             result += in_bin.mean() * abs(accuracy - confidence)
     return float(result)
-
-
-def _auc_ci(
-    labels: np.ndarray, probabilities: np.ndarray, n_boot: int = 2000
-) -> tuple[float, float]:
-    positive = np.flatnonzero(labels == 1)
-    negative = np.flatnonzero(labels == 0)
-    if positive.size == 0 or negative.size == 0:
-        raise ValueError("AUROC and its confidence interval require both label classes.")
-    rng = np.random.default_rng(SEED)
-    aucs = np.empty(n_boot, dtype=float)
-    for iteration in range(n_boot):
-        sample = np.concatenate(
-            (
-                rng.choice(positive, size=positive.size, replace=True),
-                rng.choice(negative, size=negative.size, replace=True),
-            )
-        )
-        aucs[iteration] = roc_auc_score(labels[sample], probabilities[sample])
-    lower, upper = np.percentile(aucs, [2.5, 97.5])
-    return float(lower), float(upper)
 
 
 def run_fusion(
@@ -381,7 +361,9 @@ def run_fusion(
             subset_labels, subset_probabilities = labels[subset], probabilities[subset]
             if np.unique(subset_labels).size != 2:
                 raise ValueError(f"{split_name}/{race} subset must contain both label classes.")
-            lower, upper = _auc_ci(subset_labels, subset_probabilities)
+            lower, upper = bootstrap_auroc_ci(
+                subset_labels, subset_probabilities, seed=SEED
+            )
             metric_rows.append(
                 {
                     "model": "Frozen ResNet-18 + tabular MLP embedding fusion",

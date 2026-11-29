@@ -371,6 +371,15 @@ python -m scripts.preprocess_random_split
 python -m evaluation.mlp_3d_cnn_fusion --split-col random_split --size 64
 ```
 
+The run writes a results CSV with validation/test rows for White, Black, Asian, and
+overall performance. It includes AUROC, class-stratified 95% bootstrap confidence
+intervals, 10-bin ECE, sample count, and glaucoma-case count. A separate predictions CSV
+contains one row per validation/test patient with the true label, probability, and
+thresholded prediction. By default, both are saved under
+`results/random_split/mlp_3d_cnn_fusion/`; the default run names them
+`r3d_18_rnflt_plus_age_seed42_results.csv` and
+`r3d_18_rnflt_plus_age_seed42_predictions.csv`.
+
 `rnflt_features.csv` is the branch's existing filename-keyed feature artifact; do not
 reorder it to match images by position. The fusion loader joins it by filename.
 

@@ -23,10 +23,23 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from evaluation.metrics import bootstrap_auroc_ci
 from scripts.load_data import load_data
 
 
 DEFAULT_SEED = 42
+MODEL_NAME = "MLP + 3D CNN fusion"
+RESULT_COLUMNS = [
+    "model",
+    "split",
+    "race",
+    "AUROC",
+    "AUROC_CI_95_Lower",
+    "AUROC_CI_95_Upper",
+    "ECE_10_bins",
+    "n",
+    "glaucoma_cases",
+]
 
 
 class OCTTabularDataset(Dataset):
@@ -156,20 +169,48 @@ def _ece(labels: np.ndarray, probabilities: np.ndarray, bins: int = 10) -> float
     return float(result)
 
 
-def _metrics(
-    labels: np.ndarray, probabilities: np.ndarray, race: np.ndarray
-) -> dict[str, float]:
-    result = {
-        "auroc": float(roc_auc_score(labels, probabilities)),
-        "ece": _ece(labels, probabilities),
-    }
-    for group in np.unique(race):
-        group_mask = race == group
-        if np.unique(labels[group_mask]).size == 2:
-            result[f"auroc_{group}"] = float(
-                roc_auc_score(labels[group_mask], probabilities[group_mask])
+def _summarize_metrics(
+    labels: np.ndarray,
+    probabilities: np.ndarray,
+    races: np.ndarray,
+    split_name: str,
+    seed: int,
+) -> tuple[dict[str, float], list[dict[str, Any]]]:
+    metrics: dict[str, float] = {}
+    rows = []
+    for race in ("white", "black", "asian", "overall"):
+        subset = np.ones(len(labels), dtype=bool) if race == "overall" else races == race
+        subset_labels = labels[subset]
+        subset_probabilities = probabilities[subset]
+        if np.unique(subset_labels).size != 2:
+            raise ValueError(
+                f"{split_name}/{race} subset must contain both label classes."
             )
-    return result
+
+        auroc = float(roc_auc_score(subset_labels, subset_probabilities))
+        ece = _ece(subset_labels, subset_probabilities)
+        lower, upper = bootstrap_auroc_ci(
+            subset_labels, subset_probabilities, seed=seed
+        )
+        if race == "overall":
+            metrics["auroc"] = auroc
+            metrics["ece"] = ece
+        else:
+            metrics[f"auroc_{race}"] = auroc
+        rows.append(
+            {
+                "model": MODEL_NAME,
+                "split": split_name,
+                "race": race.title(),
+                "AUROC": auroc,
+                "AUROC_CI_95_Lower": lower,
+                "AUROC_CI_95_Upper": upper,
+                "ECE_10_bins": ece,
+                "n": int(subset.sum()),
+                "glaucoma_cases": int(subset_labels.sum()),
+            }
+        )
+    return metrics, rows
 
 
 def _autocast(device: torch.device):
@@ -404,20 +445,26 @@ def run_fusion(
     )
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
     test_probabilities, test_labels = _predict(model, test_loader, device)
-    test_metrics = _metrics(
-        test_labels,
-        test_probabilities,
-        data.iloc[test_indices]["race"].to_numpy(),
-    )
-    val_metrics = _metrics(
+    val_races = data.iloc[val_indices]["race"].to_numpy()
+    test_races = data.iloc[test_indices]["race"].to_numpy()
+    val_metrics, val_result_rows = _summarize_metrics(
         val_labels,
         val_probabilities,
-        data.iloc[val_indices]["race"].to_numpy(),
+        val_races,
+        "Validation",
+        seed,
+    )
+    test_metrics, test_result_rows = _summarize_metrics(
+        test_labels,
+        test_probabilities,
+        test_races,
+        "Test",
+        seed,
     )
     prediction_rows = []
-    for split_name, indices, probabilities in (
-        ("val", val_indices, val_probabilities),
-        ("test", test_indices, test_probabilities),
+    for split_name, indices, labels_for_split, races, probabilities in (
+        ("Validation", val_indices, val_labels, val_races, val_probabilities),
+        ("Test", test_indices, test_labels, test_races, test_probabilities),
     ):
         prediction_rows.extend(
             {
@@ -426,15 +473,24 @@ def run_fusion(
                 "race": race,
                 "label": int(label),
                 "probability": float(probability),
+                "predicted_label": int(probability >= 0.5),
             }
             for filename, race, label, probability in zip(
                 data.iloc[indices]["filename"],
-                data.iloc[indices]["race"],
-                labels[indices],
+                races,
+                labels_for_split,
                 probabilities,
             )
         )
-    pd.DataFrame(prediction_rows).to_csv(output_dir / f"{name}_predictions.csv", index=False)
+    predictions_path = output_dir / f"{name}_predictions.csv"
+    results_path = output_dir / f"{name}_results.csv"
+    pd.DataFrame(prediction_rows).to_csv(predictions_path, index=False)
+    results = pd.DataFrame(
+        val_result_rows + test_result_rows,
+        columns=RESULT_COLUMNS,
+    )
+    results.to_csv(results_path, index=False)
+    print(results.to_string(index=False))
     result = {
         "arch": arch,
         "feature_set": feature_set,
@@ -444,8 +500,11 @@ def run_fusion(
         "validation": val_metrics,
         "test": test_metrics,
         "checkpoint": str(checkpoint_path),
+        "predictions_csv": str(predictions_path),
+        "results_csv": str(results_path),
     }
     (output_dir / f"{name}.json").write_text(json.dumps(result, indent=2))
+    print(f"Saved predictions and summary metrics under {output_dir.resolve()}.")
     print(json.dumps(result, indent=2))
     return result
 
