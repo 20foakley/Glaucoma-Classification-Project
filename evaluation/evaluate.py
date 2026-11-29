@@ -1,15 +1,27 @@
-import argparse, glob, json, numpy as np, pandas as pd
+import argparse, glob, json, sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
 from sklearn.metrics import roc_auc_score
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 p = argparse.ArgumentParser()
 p.add_argument("--runs", default="runs_final")
 p.add_argument("--arch", default="resnet18")
-p.add_argument("--split_col", default="dev_split")
-p.add_argument("--eval_split", default="dev_val")
+p.add_argument("--split_col", "--split-col", dest="split_col", default="dev_split")
+p.add_argument("--eval_split", "--eval-split", dest="eval_split", default="dev_val")
 p.add_argument("--boot", type=int, default=1000)
 a = p.parse_args()
 
 meta = pd.read_csv("data/processed/meta.csv")
+if a.split_col == "random_split":
+    from scripts.random_split import attach_random_split
+
+    meta = attach_random_split(meta, Path("data/processed/random_split.csv"))
 m = meta[meta[a.split_col] == a.eval_split]
 y, race = m.glaucoma.values, m.race.values
 

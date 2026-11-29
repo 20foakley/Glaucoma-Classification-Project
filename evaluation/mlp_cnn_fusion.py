@@ -15,6 +15,11 @@ from sklearn.metrics import roc_auc_score
 from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader, TensorDataset
 
+from scripts.image_alignment import (
+    image_indices_from_features,
+    validate_image_feature_order,
+)
+
 
 SEED = 42
 BATCH_SIZE = 32
@@ -112,6 +117,12 @@ def run_fusion(
     max_epochs: int = MAX_EPOCHS,
     patience: int = PATIENCE,
     output_dir: Path | None = None,
+    split_col: str = "split",
+    train_split: str = "train",
+    val_split: str = "val",
+    test_split: str = "test",
+    cnn_checkpoint: Path | None = None,
+    normalization_stats: Path | None = None,
 ) -> pd.DataFrame:
     project_root = Path(__file__).resolve().parents[1]
     processed_dir = project_root / "data" / "processed"
@@ -119,6 +130,10 @@ def run_fusion(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     metadata = pd.read_csv(processed_dir / "meta.csv")
+    if split_col == "random_split":
+        from scripts.random_split import attach_random_split
+
+        metadata = attach_random_split(metadata, processed_dir / "random_split.csv")
     if "filename" not in metadata.columns and "file" in metadata.columns:
         metadata = metadata.rename(columns={"file": "filename"})
     features = pd.read_csv(processed_dir / "rnflt_features.csv")
@@ -130,8 +145,11 @@ def run_fusion(
         raise ValueError("Metadata and RNFLT feature filenames/counts do not match.")
     if not np.array_equal(data["filename"].to_numpy(), metadata["filename"].to_numpy()):
         raise ValueError("Feature alignment changed the metadata/image row order.")
+    image_indices = image_indices_from_features(metadata, features)
 
-    data["split"] = data["split"].astype(str).str.strip().str.lower()
+    if split_col not in data.columns:
+        raise ValueError(f"Metadata does not contain requested split column {split_col!r}.")
+    data["split"] = data[split_col].astype(str).str.strip().str.lower()
     data["label"] = pd.to_numeric(data["glaucoma"], errors="coerce")
     data["race"] = (
         data["race"]
@@ -147,8 +165,10 @@ def run_fusion(
     )
     if data["label"].isna().any() or not data["label"].isin([0, 1]).all():
         raise ValueError("glaucoma must contain only binary 0/1 labels.")
-    if set(data["split"].unique()) != {"train", "val", "test"}:
-        raise ValueError("Expected official train, val, and test splits.")
+    if set(data["split"].unique()) != {train_split, val_split, test_split}:
+        raise ValueError(
+            f"Expected split values {train_split!r}, {val_split!r}, and {test_split!r}."
+        )
 
     tabular_columns = [
         "age",
@@ -168,22 +188,31 @@ def run_fusion(
         raise ValueError("RNFLT map and metadata row counts do not match.")
     if images.ndim != 3 or images.shape[1:] != (200, 200):
         raise ValueError(f"Expected RNFLT maps with shape (N, 200, 200), got {images.shape}.")
-    with (processed_dir / "norm_stats.json").open() as stats_file:
+    image_order_correlation = validate_image_feature_order(images, features)
+    print(f"Verified image-feature row order (correlation={image_order_correlation:.4f}).")
+    stats_path = normalization_stats or (processed_dir / "norm_stats.json")
+    if not stats_path.is_absolute():
+        stats_path = project_root / stats_path
+    with stats_path.open() as stats_file:
         stats = json.load(stats_file)
 
     split_indices = {
         split: np.flatnonzero(data["split"].to_numpy() == split)
-        for split in ("train", "val", "test")
+        for split in (train_split, val_split, test_split)
     }
     train_idx, val_idx, test_idx = (
-        split_indices["train"],
-        split_indices["val"],
-        split_indices["test"],
+        split_indices[train_split],
+        split_indices[val_split],
+        split_indices[test_split],
     )
     if len(train_idx) != 2100 or len(val_idx) != 300 or len(test_idx) != 900:
-        raise ValueError("Expected official split sizes train=2100, val=300, test=900.")
+        raise ValueError("Expected split sizes train=2100, val=300, test=900.")
 
-    checkpoint_path = project_root / "results" / "runs_full" / "resnet18_seed0.pt"
+    checkpoint_path = cnn_checkpoint or (
+        project_root / "results" / "runs_full" / "resnet18_seed0.pt"
+    )
+    if not checkpoint_path.is_absolute():
+        checkpoint_path = project_root / checkpoint_path
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Trained CNN checkpoint not found: {checkpoint_path}")
 
@@ -206,8 +235,12 @@ def run_fusion(
         parameter.requires_grad = False
 
     print(f"Extracting frozen CNN embeddings on {device}...")
-    train_image_embeddings = _extract_image_embeddings(cnn, images, train_idx, stats, device)
-    val_image_embeddings = _extract_image_embeddings(cnn, images, val_idx, stats, device)
+    train_image_embeddings = _extract_image_embeddings(
+        cnn, images, image_indices[train_idx], stats, device
+    )
+    val_image_embeddings = _extract_image_embeddings(
+        cnn, images, image_indices[val_idx], stats, device
+    )
 
     imputer = SimpleImputer(strategy="median")
     scaler = StandardScaler()
@@ -287,8 +320,13 @@ def run_fusion(
             "tabular_scaler_mean": scaler.mean_.tolist(),
             "tabular_scaler_scale": scaler.scale_.tolist(),
             "image_normalization": stats,
+            "image_order_correlation": image_order_correlation,
             "best_epoch": best_epoch,
             "seed": SEED,
+            "split_column": split_col,
+            "train_split": train_split,
+            "validation_split": val_split,
+            "test_split": test_split,
         },
         output_dir / "mlp_cnn_fusion.pt",
     )
@@ -298,7 +336,9 @@ def run_fusion(
     )
 
     # Keep test evaluation after model/checkpoint selection.
-    test_image_embeddings = _extract_image_embeddings(cnn, images, test_idx, stats, device)
+    test_image_embeddings = _extract_image_embeddings(
+        cnn, images, image_indices[test_idx], stats, device
+    )
     test_tabular = scaler.transform(
         imputer.transform(data.loc[test_idx, tabular_columns])
     ).astype(np.float32)

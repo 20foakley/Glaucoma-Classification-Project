@@ -35,7 +35,10 @@ hf auth login
 hf download harvardairobotics/Harvard-GF --repo-type dataset --local-dir data/raw/harvard_gf
 ```
 
-Then unzip `dataset.zip` inside `data/raw/harvard_gf/` so the files sit in `Dataset/Training/`, `Dataset/Validation/`, `Dataset/Test/`.
+Run `python -m scripts.extract` to read `data/raw/harvard_gf/Dataset/dataset.zip`
+directly and create the processed arrays. It can also read already-extracted files from
+`Dataset/Training/`, `Dataset/Validation/`, and `Dataset/Test/`. Full ZIP expansion is
+not required; the direct path avoids needing space for another 27 GB of raw files.
 
 ---
 
@@ -45,7 +48,7 @@ Then unzip `dataset.zip` inside `data/raw/harvard_gf/` so the files sit in `Data
 |---|---|
 | **Never use `md` or `tds` as model inputs.** | The glaucoma label was defined from the visual field test, so these leak the answer. Use them only for analysis (e.g. mild / moderate / severe groups). |
 | **Do not use `race` as a default model input.** | It can act as a shortcut (Black patients have a higher glaucoma rate); use it for per-group fairness metrics. The `mlp_xgboost_tabular_evaluation.ipynb` race-input comparison is an explicitly exploratory exception, not a deployment-ready model. |
-| **Use the official split. Touch `test` once, at the end.** | Avoid leakage and overfitting to the test set. |
+| **Keep train/validation/test assignments fixed; touch test only for final scoring.** | Avoid leakage and overfitting to the test set. |
 | **Compute normalization stats from training data only.** | Same reason. |
 | **Report AUROC, ECE, and AUROC per race.** | So all models are comparable. Use AUROC (not AUPRC) across races, because glaucoma prevalence differs between groups. |
 | **Train 5 seeds per model (deep ensemble).** | Ensemble disagreement is our uncertainty estimate. |
@@ -66,48 +69,67 @@ pip install -r requirements.txt
 
 ## Pipeline
 
-Run from the repo root.
+Run commands from the repository root.
 
 | Step | Command | Output |
 |---|---|---|
-| 1. Inspect raw files | `python scripts/inspect_data.py` | Keys, shapes, dtypes, CSV summary |
-| 2. Visualize OCT axes | `python scripts/view_oct.py` | `results/oct_axes.png`, `results/oct_mean_projections.png` |
-| 3. Preprocess (≈40 s) | `python scripts/preprocess.py` | `data/processed/` |
-| 4. Check RNFLT values | `python scripts/check_rnflt.py` | Percentiles, `results/rnflt_negative_codes.png` |
-| 5. Cup-to-disc ratio | `python scripts/compute_cdr.py` |  |
+| 1. Extract/preprocess raw maps and OCT | `python -m scripts.extract` | `rnflt_raw.npy`, `meta.csv`, `oct_vol64.npy`, `oct_files.txt` |
+| 2. Verify extracted data | `python -m scripts.verify` | Structural checks plus 100 source-file comparisons |
+| 3. Create the development split | `python -m scripts.split` | `meta.csv` with `dev_split` |
+| 4. Normalize development RNFLT maps | `python -m scripts.preprocess_dev` | `rnflt_norm.npy`, `rnflt_mask.npy`, `norm_stats.json` |
+| 5. Create randomized split | `python -m scripts.create_random_split --seed 42` | `random_split.csv` |
+| 6. Normalize randomized-split RNFLT maps | `python -m scripts.preprocess_random_split` | Random-split maps, mask, and train-only stats |
 
 ### Processed files (`data/processed/`)
 
 | File | Shape | Content |
 |---|---|---|
-| `rnflt.npy` | (3300, 200, 200) float32 | RNFLT maps (raw values, cleaned at load time) |
-| `oct_slices.npy` | (3300, 16, 200, 200) uint8 | 16 evenly spaced B-scans per patient |
-| `oct_enface.npy` | (3300, 200, 200) float32 | En-face image (OCT averaged over depth) |
-| `tds.npy` | (3300, 52) float32 | Visual field values (**analysis only**) |
-| `meta.csv` | 3300 rows | Demographics, `md`, `label`, `split` (`train` / `val` / `test`) |
+| `rnflt_raw.npy` | (3300, 200, 200) float32 | Raw RNFLT maps |
+| `oct_vol64.npy` | (3300, 64, 64, 64) uint8 | 3D OCT volumes, adaptive-average pooled to 64³ |
+| `oct_files.txt` | 3300 lines | Filenames in `oct_vol64.npy` row order |
+| `meta.csv` | 3300 rows | Patient metadata and official `split` |
+| `rnflt_features.csv` | 3300 rows | Existing filename-keyed RNFLT features used by tabular/fusion models |
+| `rnflt_norm.npy` | (3300, 200, 200) float32 | RNFLT maps normalized using `dev_train` pixels only |
+| `rnflt_mask.npy` | (3300, 200, 200) float32 | Valid-pixel mask for development models |
+| `rnflt_norm_random.npy` | (3300, 200, 200) float32 | RNFLT maps normalized using random-train pixels only |
+| `rnflt_mask_random.npy` | (3300, 200, 200) float32 | Valid-pixel mask for randomized-split models |
+| `norm_stats.json`, `norm_stats_random.json` | JSON | Fit split and corresponding normalization stats |
 
-Rows are in the same order in every file.
+The extraction script sorts patients by filename and writes the same order to
+`oct_files.txt`. Image consumers must align by filename or validate the row order against
+metadata/features.
 
 ## Repository layout
 
 ```
-├── data/                       # NOT in git
-│   ├── raw/harvard_gf/         # raw .npz download (Training/, Validation/, Test/)
+├── data/                       # raw archive and processed arrays
+│   ├── raw/harvard_gf/         # dataset.zip or extracted Training/Validation/Test/
 │   └── processed/
-│       ├── rnflt_raw.npy      (3300, 200, 200) float32, raw values
-│       ├── rnflt_norm.npy     (3300, 200, 200) float32, cleaned + normalized
-│       ├── rnflt_mask.npy     (3300, 200, 200) float32, 1 = valid pixel
-│       ├── meta.csv           one row per patient (split, dev_split, label, race, ...)
-│       └── norm_stats.json    mean, std, clip, and the split they were fit on
+│       ├── rnflt_raw.npy      raw RNFLT maps
+│       ├── rnflt_norm.npy     development-normalized RNFLT maps
+│       ├── rnflt_mask.npy     development validity mask
+│       ├── oct_vol64.npy      downsampled 3D OCT volumes
+│       ├── oct_files.txt      OCT filename index
+│       ├── meta.csv           one row per patient (split, label, race, ...)
+│       └── random_split.csv   reproducible train/validation/test assignment
 ├── scripts/
-│   ├── extract.py
+│   ├── extract.py                  # reads the ZIP or extracted NPZs; builds 2D and 3D arrays
 │   ├── verify.py
 │   ├── split.py
-│   ├── preprocess.py
+│   ├── preprocess_dev.py
+│   ├── create_random_split.py
+│   ├── preprocess_random_split.py
+│   ├── random_split.py
+│   ├── image_alignment.py
 │   ├── dataset.py
 │   ├── train.py
 │   └── predict.py
 ├── evaluation/
+│   ├── mlp_xgboost_tabular_evaluation.ipynb
+│   ├── mlp_cnn_fusion.ipynb
+│   ├── mlp_cnn_fusion.py
+│   ├── mlp_3d_cnn_fusion.ipynb
+│   ├── mlp_3d_cnn_fusion.py
 │   ├── evaluate.py
 │   └── make_figures.py
 ├── results/                    # run outputs (weights are git-ignored)
@@ -125,23 +147,24 @@ Rows are in the same order in every file.
 
 | Step | Command | Input | Output |
 |---|---|---|---|
-| 1 | `python scripts/extract.py` | raw `.npz` files | `rnflt_raw.npy`, `meta.csv` |
-| 2 | `python scripts/verify.py` | raw files, step 1 output | PASS/FAIL report |
-| 3 | `python scripts/split.py` | `meta.csv` | `meta.csv` with `dev_split` column |
-| 4 | `python scripts/preprocess.py` | `rnflt_raw.npy`, `meta.csv` | `rnflt_norm.npy`, `rnflt_mask.npy`, `norm_stats.json` |
+| 1 | `python -m scripts.extract` | `dataset.zip` or extracted `.npz` files | `rnflt_raw.npy`, `meta.csv`, `oct_vol64.npy`, `oct_files.txt` |
+| 2 | `python -m scripts.verify` | raw source plus step 1 outputs | PASS/FAIL report |
+| 3 | `python -m scripts.split` | `meta.csv` | `meta.csv` with `dev_split` |
+| 4 | `python -m scripts.preprocess_dev` | `rnflt_raw.npy`, `meta.csv` | dev-normalized maps, mask, stats |
+| 5 | `python -m scripts.create_random_split --seed 42` | `meta.csv` | `random_split.csv` |
+| 6 | `python -m scripts.preprocess_random_split` | RNFLT maps, features, random split | random-normalized maps, mask, stats |
 
-**extract.py** reads all 3,300 patient files and keeps only the 2D data, skipping the large
-3D `oct_bscans` volume. It saves the RNFLT maps as one array and a metadata table with one
-row per patient: filename, official split, glaucoma label, race, sex, age, and md. Race is
-stored as a string (Asian, Black or African American, White or Caucasian) and is used only
-for per-group fairness metrics. md is for analysis only. Neither is a model input.
+**extract.py** reads each patient from the archive without expanding the full ZIP (or
+uses extracted `.npz` files when the archive is unavailable). It saves raw RNFLT maps,
+the metadata table, 64³ OCT volumes, and a filename index in matching sorted-filename
+order. The 3D volumes use adaptive average pooling, rounded and stored as `uint8`, matching
+the 3D CNN branch convention. Race is for per-group fairness metrics; `md` is for analysis
+only. Neither is a model input.
 
-**verify.py** checks the extraction against the raw files:
-- 3,300 files, with array and table lengths that match, and row order matching the raw files
-- no NaN, inf, or null values
-- split sizes of 2,100 / 300 / 900, binary labels, race balanced within each split
-- RNFLT negative values are only the codes -1 and -2
-- every RNFLT map and metadata row is identical to a fresh re-read of its raw file
+**verify.py** checks the extraction against the raw archive or extracted files:
+- 3,300 files, expected shapes/dtypes, and matching filename order
+- no NaN, inf, or null values; split sizes of 2,100 / 300 / 900 and binary labels
+- non-empty volumes and 100 deterministic raw-file comparisons for RNFLT, OCT, and metadata
 
 It prints PASS or FAIL for each check. Do not continue if any check fails.
 
@@ -156,24 +179,24 @@ and 20% `dev_val` (420), stratified by glaucoma label and race, seed 42. The res
 | `val` | 300 | official val, sanity check for the final models |
 | `test` | 900 | official test, scored once |
 
-**preprocess.py** cleans and normalizes the maps:
+**preprocess_random_split.py** cleans and normalizes the maps:
 - Pixels with values -2, -1, or 0 are set to 0 and recorded in a validity mask. These are
   placeholder codes, the optic disc, or areas outside the scan.
 - Values are clipped at 400 µm to remove segmentation artifacts (raw max is 1,032 µm).
-- Mean and std are computed on the valid pixels of one fit split only, then applied to all
-  rows. Invalid pixels stay 0. The fit split is set with `--fit_col` and `--fit_split`
-  (default: official `train`) and is recorded in `norm_stats.json`.
-- Development runs used `dev_train` stats (mean 73.04, std 40.23). Final runs used the
-  official train stats (mean 73.10, std 40.09). Re-run `preprocess.py` with the matching
-  fit split before training or scoring a model.
+- Mean and std are computed on the valid pixels of `random_train` only, then applied to all
+  rows. Invalid pixels stay 0 and the fit split is recorded in `norm_stats_random.json`.
+- The randomized-split CNN uses the matching random-train statistics. The 3D fusion model
+  computes OCT normalization from its training rows and applies it to validation and test.
+
+**preprocess_dev.py** applies the same invalid-pixel handling and clipping using
+`dev_train` pixels for the existing development CNN workflow. Run `split.py` before it.
 
 ### Model code
 
-**dataset.py** defines `RNFLTDataset`, a PyTorch Dataset. It selects rows by a split column
-and value, and returns the normalized map (shape `(1, 200, 200)`) and the glaucoma label.
-Options: `use_mask` adds the validity mask as a second channel, and `aug` applies a random
-shift of up to 10 pixels (training only). Race is kept on the object for per-group metrics
-and is never returned as a model input.
+**dataset.py** defines `RNFLTDataset`, which selects rows by a split column and value and
+returns a normalized RNFLT map and glaucoma label. `use_mask` adds the validity mask as a
+second channel; `aug` applies a random shift of up to 10 pixels during training. Race is
+available for subgroup metrics and is never returned as a model input.
 
 **train.py** trains a ResNet (18 by default) with a 1-channel input and a single-logit
 output, using BCE loss, AdamW, and a cosine learning-rate schedule. After each epoch it
@@ -183,13 +206,13 @@ a metrics file (`.json`).
 
 | Flag | Meaning |
 |---|---|
-| `--epochs`, `--lr`, `--bs`, `--wd` | training settings (defaults 30, 3e-4, 32, 1e-4) |
+| `--epochs`, `--learning-rate`, `--batch-size`, `--weight-decay` | training settings (defaults 30, 3e-4, 32, 1e-4); `--lr`, `--bs`, and `--wd` are accepted aliases |
 | `--arch` | torchvision ResNet name (default `resnet18`) |
 | `--aug` | random-shift augmentation on the training set |
 | `--pretrained` | start from ImageNet weights |
-| `--use_mask` | add the validity mask as a second input channel |
-| `--save_last` | keep the final-epoch weights and probabilities instead of the best epoch |
-| `--split_col`, `--train_split`, `--eval_split` | which rows to train and evaluate on (default `dev_split`, `dev_train`, `dev_val`) |
+| `--use-mask` | add the validity mask as a second input channel |
+| `--save-last` | keep the final-epoch weights and probabilities instead of the best epoch |
+| `--split-col`, `--train-split`, `--eval-split` | which rows to train and evaluate on (default `dev_split`, `dev_train`, `dev_val`) |
 | `--seed`, `--out` | seed and output folder |
 | `--final` | required to evaluate on the `test` split |
 
@@ -212,7 +235,7 @@ as individual PNGs in `results/figs/`: ROC curves (overall and per race), calibr
 diagram, AUROC by race with confidence intervals, per-seed vs. ensemble AUROC, error rate
 by uncertainty quartile, and a probability histogram by true class.
 
-Both take `--runs`, `--split_col`, and `--eval_split`.
+Both take `--runs`, `--split-col`, and `--eval-split`.
 
 ### Experiments
 
@@ -229,21 +252,21 @@ Pretrained models overfit quickly and were worse calibrated. The mask channel di
 since invalid pixels are already 0 after normalization.
 
 **Frozen configuration:** ResNet-18 from scratch, RNFLT only (no mask channel), `--aug`,
-15 epochs, lr 3e-4, batch size 32, final-epoch weights (`--save_last`), 5 seeds.
+15 epochs, lr 3e-4, batch size 32, final-epoch weights (`--save-last`), 5 seeds.
 
 **Final runs.** The frozen configuration was retrained on the official train set (2,100)
 with 5 seeds, then checked on the official val (300) and scored once on the test set (900).
 
-```
-python scripts/preprocess.py
-python scripts/train.py --epochs 15 --aug --save_last --seed 0 \
-    --split_col split --train_split train --eval_split val --out results/runs_full
+```bash
+python -m scripts.preprocess_dev
+python -m scripts.train --epochs 15 --aug --save-last --seed 0 \
+    --split-col split --train-split train --eval-split val --out results/runs_full
     # repeat for seeds 1 to 4
-python scripts/predict.py --runs results/runs_full --split_col split --eval_split val
-python evaluation/evaluate.py --runs results/runs_full_val --split_col split --eval_split val
-python scripts/predict.py --runs results/runs_full --eval_split test --final
-python evaluation/evaluate.py --runs results/runs_full_test --split_col split --eval_split test
-python evaluation/make_figures.py --runs results/runs_full_test --split_col split --eval_split test
+python -m scripts.predict --runs results/runs_full --split-col split --eval-split val
+python -m evaluation.evaluate --runs results/runs_full_val --split-col split --eval-split val
+python -m scripts.predict --runs results/runs_full --eval-split test --final
+python -m evaluation.evaluate --runs results/runs_full_test --split-col split --eval-split test
+python -m evaluation.make_figures --runs results/runs_full_test --split-col split --eval-split test
 ```
 
 ### Results
@@ -283,11 +306,10 @@ Figures: `results/figs/evaluation_dashboard_test.png` and the individual panels.
 
 ### Tabular MLP vs. XGBoost
 
-The exploratory tabular comparison uses nine RNFLT-derived features, with and without
-age, and a single MLP and XGBoost fit per feature set. Models use the official train
-split; validation is used for early stopping, and the official test split is reserved
-for final scoring. These results are not a 5-seed ensemble and should not be compared
-as if they had the same evaluation protocol as the CNN results above.
+The initial exploratory tabular comparison used nine RNFLT-derived features, with and
+without age, and a single MLP and XGBoost fit per feature set. It used the official
+train/validation/test assignment. These results are not a 5-seed ensemble and should not
+be compared as if they had the same evaluation protocol as the CNN results above.
 
 **Overall test results** (900 patients; 489 glaucoma cases; AUROC confidence intervals
 are stratified bootstrap percentile intervals):
@@ -317,50 +339,126 @@ Black-group AUROC is lower than White and Asian AUROC for all four configuration
 This is a subgroup performance difference that warrants further study, not an explanation
 of its cause; confidence intervals also indicate uncertainty in these subgroup estimates.
 
-The evaluation notebook writes `mlp_xgboost_results.csv` (aggregate metrics and intervals)
-and `mlp_xgboost_predictions.csv` (row-level validation/test probabilities and labels) in
-the repository root.
+The historical official-split run wrote `mlp_xgboost_results.csv` and
+`mlp_xgboost_predictions.csv` in the repository root. The current tabular notebook uses
+the randomized split described below and writes its outputs to `results/random_split/`.
 
 ### CNN + tabular embedding fusion
 
-`evaluation/mlp_cnn_fusion.ipynb` freezes the seed-0 ResNet-18 from `results/runs_full`,
-extracts its 512-dimensional image embeddings, and concatenates them with a learned MLP
-embedding of age and nine RNFLT-derived features. The fusion head is trained on the official
-train split, with median imputation and standardization fit on train only. The best epoch
-is selected by official validation loss. Race is used only for subgroup metrics.
+The original fusion experiment used one frozen seed-0 ResNet-18, while
+`2D_CNN_Main.ipynb` evaluates a five-seed CNN ensemble. More importantly, its legacy
+image-loading path paired `rnflt.npy` rows with metadata by position, although that
+array follows filename order and `meta.csv` is grouped by official split. The earlier
+fusion predictions and metrics (including the direct comparison to the tabular MLP)
+are therefore withdrawn and should not be used.
 
-| Split | Overall AUROC | 95% CI | ECE (10 bins) |
-|---|---:|---|---:|
-| Validation (n=300) | 0.825 | 0.777 to 0.869 | 0.065 |
-| Test (n=900) | 0.846 | 0.820 to 0.870 | 0.031 |
+The current fusion module aligns image rows to metadata through filenames and verifies
+the image-array order against `rnflt_features.csv`. The randomized-split workflow below
+re-trains the CNN on the same new training split, freezes seed 0 for fusion, and reports
+new results separately. The fusion branch still uses one seed-0 encoder rather than
+fusing embeddings from all five CNN seeds.
 
-Test AUROC was 0.881 for White patients, 0.784 for Black patients, and 0.877 for Asian
-patients (300 patients per group). This single-seed, frozen-encoder experiment did not
-demonstrate a clear overall AUROC gain over the standalone models. The official test set
-has already been evaluated in prior CNN experiments, so these fusion test metrics are
-exploratory, not an untouched confirmation.
+The MLP + 3D CNN fusion code (`evaluation/mlp_3d_cnn_fusion.py`) uses the same prepared
+`meta.csv` and `rnflt_features.csv`, plus `oct_vol64.npy` and `oct_files.txt`. Its OCT
+normalization and tabular imputation/scaling are fit on the training split only. Prepare
+the data and split before running the fusion notebook:
 
-**Direct comparison with the tabular MLP using RNFLT + age** uses predictions aligned
-by filename, split, race, and label (all 900 test and 300 validation rows matched):
+```bash
+python -m scripts.extract
+python -m scripts.verify
+python -m scripts.create_random_split --seed 42
+python -m scripts.preprocess_random_split
+python -m evaluation.mlp_3d_cnn_fusion --split-col random_split --size 64
+```
 
-| Split | Model | AUROC | Accuracy at 0.5 | ECE (10 bins) | Brier score |
-|---|---|---:|---:|---:|---:|
-| Validation | MLP, RNFLT + age | 0.826 | 0.763 | 0.040 | 0.1653 |
-| Validation | CNN + MLP fusion | 0.825 | 0.753 | 0.065 | 0.1655 |
-| Test | MLP, RNFLT + age | 0.849 | 0.771 | 0.035 | 0.1559 |
-| Test | CNN + MLP fusion | 0.846 | 0.776 | 0.031 | 0.1564 |
+`rnflt_features.csv` is the branch's existing filename-keyed feature artifact; do not
+reorder it to match images by position. The fusion loader joins it by filename.
 
-On test data, fusion's AUROC difference was -0.0032 (paired bootstrap 95% CI:
--0.0100 to 0.0036), which does not establish a clear difference. Fusion improved
-accuracy by 0.4 percentage points and ECE by 0.0036, while its Brier score was
-slightly worse. Predicted classes agreed for 870 of 900 test patients. These metrics
-are exploratory because the official test set has already informed prior model
-evaluation; they should not be treated as confirmatory evidence of comparative
-performance.
+### Randomized split comparison (seed 42)
 
-Running the notebook writes `mlp_cnn_fusion.pt` (including tabular preprocessing
-parameters), `mlp_cnn_fusion_results.csv`, and `mlp_cnn_fusion_predictions.csv` to the
-repository root.
+For a consistent comparison across tabular MLP/XGBoost, CNN, and CNN+MLP fusion, a
+separate deterministic assignment uses all 3,300 patients and stratifies on glaucoma
+label and race: 2,100 train, 300 validation, and 900 test. The existing official `split`
+column is left unchanged. Create the assignment and image normalization as follows:
+
+```bash
+python -m scripts.create_random_split --seed 42
+python -m scripts.preprocess_random_split
+```
+
+Normalization statistics are fitted on `random_train` only and saved separately from
+the existing normalized maps. The tabular notebook
+`evaluation/mlp_xgboost_tabular_evaluation.ipynb` reads this assignment and writes
+its results and row-level predictions under `results/random_split/`. Train the matching
+five-seed CNN ensemble with:
+
+```bash
+for seed in 0 1 2 3 4; do
+  python -m scripts.train --epochs 15 --aug --save-last \
+    --split-col random_split --train-split random_train --eval-split random_val \
+    --norm-path data/processed/rnflt_norm_random.npy \
+    --mask-path data/processed/rnflt_mask_random.npy \
+    --seed "$seed" --out results/random_split_cnn
+done
+```
+
+Score validation predictions first:
+
+```bash
+python -m scripts.predict --runs results/random_split_cnn \
+  --split-col random_split --eval-split random_val \
+  --norm-path data/processed/rnflt_norm_random.npy \
+  --mask-path data/processed/rnflt_mask_random.npy \
+  --out results/random_split_cnn_val
+python -m evaluation.evaluate --runs results/random_split_cnn_val \
+  --split-col random_split --eval-split random_val
+```
+
+After model choices are finalized, score the random test split once:
+
+```bash
+python -m scripts.predict --runs results/random_split_cnn \
+  --split-col random_split --eval-split random_test --final \
+  --norm-path data/processed/rnflt_norm_random.npy \
+  --mask-path data/processed/rnflt_mask_random.npy \
+  --out results/random_split_cnn_test
+python -m evaluation.evaluate --runs results/random_split_cnn_test \
+  --split-col random_split --eval-split random_test
+```
+
+The fusion notebook uses the newly trained seed-0 CNN checkpoint, not a checkpoint
+trained on the old official split. Outputs are stored under `results/random_split/` and
+`results/random_split_cnn*`.
+
+This is a new partition, **not an untouched independent holdout**: the same cohort and
+patients were involved in prior model development and test-set analysis. Results are
+exploratory; confirmation requires a separately collected external cohort.
+
+**Randomized-split test results** below use this new assignment. The CNN is the mean
+probability from five seeds; fusion uses the freshly trained seed-0 CNN as a frozen
+encoder. All AUROC confidence intervals are 95% bootstrap intervals.
+
+| Model | Test AUROC | 95% CI | Accuracy at 0.5 | ECE (10 bins) |
+|---|---:|---|---:|---:|
+| Tabular MLP, RNFLT + age | 0.801 | 0.773 to 0.830 | 0.736 | 0.035 |
+| Five-seed CNN ensemble | 0.820 | 0.792 to 0.845 | 0.746 | 0.077 |
+| CNN + tabular MLP fusion | 0.819 | 0.792 to 0.846 | 0.737 | 0.087 |
+
+Test AUROC by race:
+
+| Race | Tabular MLP + age | Five-seed CNN | CNN + MLP fusion |
+|---|---:|---:|---:|
+| White | 0.845 | 0.827 | 0.817 |
+| Black | 0.731 | 0.763 | 0.770 |
+| Asian | 0.840 | 0.860 | 0.857 |
+
+Fusion minus tabular MLP AUROC was +0.018 (paired, label-stratified bootstrap 95% CI:
+-0.007 to +0.044), so this comparison does not establish a clear difference. Fusion
+did not outperform the CNN ensemble overall, and its ECE was higher. These results do
+not establish a general performance gain from fusion.
+
+The test predictions and metrics are saved under `results/random_split/`; CNN
+checkpoints and per-patient probabilities are in `results/random_split_cnn*`.
 
 ### Rules for this branch
 - Never use `md`, `tds`, or `race` as model inputs (label leakage and shortcut).

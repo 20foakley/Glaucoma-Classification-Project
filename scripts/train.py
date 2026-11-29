@@ -1,92 +1,224 @@
-import argparse, json, os, numpy as np, torch, torch.nn as nn
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
 import torchvision
-from torch.utils.data import DataLoader
 from sklearn.metrics import roc_auc_score
-from dataset import RNFLTDataset
+from torch.utils.data import DataLoader
 
-p = argparse.ArgumentParser()
-p.add_argument("--seed", type=int, default=0)
-p.add_argument("--epochs", type=int, default=30)
-p.add_argument("--bs", type=int, default=32)
-p.add_argument("--lr", type=float, default=3e-4)
-p.add_argument("--wd", type=float, default=1e-4)
-p.add_argument("--arch", default="resnet18")
-p.add_argument("--pretrained", action="store_true")
-p.add_argument("--aug", action="store_true")
-p.add_argument("--use_mask", action="store_true")
-p.add_argument("--split_col", default="dev_split")
-p.add_argument("--train_split", default="dev_train")
-p.add_argument("--eval_split", default="dev_val")
-p.add_argument("--save_last", action="store_true", help="keep final-epoch weights/probs instead of best-epoch")
-p.add_argument("--final", action="store_true", help="required to evaluate on the test split")
-p.add_argument("--out", default="runs")
-a = p.parse_args()
+if __package__:
+    from .dataset import RNFLTDataset
+else:
+    from dataset import RNFLTDataset
 
-assert a.eval_split != "test" or a.final, "test split is touched once at the end: pass --final"
-torch.manual_seed(a.seed); np.random.seed(a.seed)
-dev = "cuda" if torch.cuda.is_available() else "cpu"
 
-tr = RNFLTDataset(a.split_col, a.train_split, aug=a.aug, use_mask=a.use_mask)
-ev = RNFLTDataset(a.split_col, a.eval_split, aug=False, use_mask=a.use_mask)
-tl = DataLoader(tr, a.bs, shuffle=True, num_workers=2, drop_last=True)
-el = DataLoader(ev, 64, shuffle=False, num_workers=2)
+def _device() -> torch.device:
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
 
-in_ch = 2 if a.use_mask else 1
-net = getattr(torchvision.models, a.arch)(weights="DEFAULT" if a.pretrained else None)
-w = net.conv1.weight.data
-net.conv1 = nn.Conv2d(in_ch, 64, 7, 2, 3, bias=False)
-if a.pretrained:                                    # reuse ImageNet filters (averaged over RGB)
-    net.conv1.weight.data = w.mean(1, keepdim=True).repeat(1, in_ch, 1, 1) / in_ch
-net.fc = nn.Linear(net.fc.in_features, 1)
-net = net.to(dev)
 
-opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=a.wd)
-sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.epochs)
-crit = nn.BCEWithLogitsLoss()
+def _expected_calibration_error(
+    labels: np.ndarray, probabilities: np.ndarray, bins: int = 15
+) -> float:
+    edges = np.linspace(0, 1, bins + 1)
+    error = 0.0
+    for lower, upper in zip(edges[:-1], edges[1:]):
+        in_bin = (probabilities > lower) & (probabilities <= upper)
+        if in_bin.any():
+            error += in_bin.mean() * abs(
+                labels[in_bin].mean() - probabilities[in_bin].mean()
+            )
+    return float(error)
 
-def ece(y, p, bins=15):
-    edges = np.linspace(0, 1, bins + 1); e = 0.0
-    for lo, hi in zip(edges[:-1], edges[1:]):
-        m = (p > lo) & (p <= hi)
-        if m.any():
-            e += m.mean() * abs(y[m].mean() - p[m].mean())
-    return float(e)
 
-@torch.no_grad()
-def predict(loader):
-    net.eval(); ps = []
-    for x, _ in loader:
-        ps.append(torch.sigmoid(net(x.to(dev)).squeeze(1)).cpu().numpy())
-    return np.concatenate(ps)
+def _predict(
+    model: nn.Module, loader: DataLoader, device: torch.device
+) -> np.ndarray:
+    model.eval()
+    probabilities = []
+    with torch.no_grad():
+        for images, _ in loader:
+            logits = model(images.to(device)).squeeze(1)
+            probabilities.append(torch.sigmoid(logits).cpu().numpy())
+    return np.concatenate(probabilities)
 
-def metrics(y, p, race):
-    out = dict(auroc=float(roc_auc_score(y, p)), ece=ece(y, p))
-    for r in np.unique(race):
-        m = race == r
-        out[f"auroc_{r}"] = float(roc_auc_score(y[m], p[m]))
-    return out
 
-name = f"{a.arch}_seed{a.seed}"
-os.makedirs(a.out, exist_ok=True)
-best, best_ep = -1, -1
-for ep in range(a.epochs):
-    net.train(); tot = 0
-    for x, y in tl:
-        x, y = x.to(dev), y.to(dev)
-        loss = crit(net(x).squeeze(1), y)
-        opt.zero_grad(); loss.backward(); opt.step(); tot += loss.item()
-    sched.step()
-    pr = predict(el); m = metrics(ev.y, pr, ev.race)
-    print(f"ep{ep:02d} loss={tot/len(tl):.4f} val_auroc={m['auroc']:.4f} ece={m['ece']:.4f}")
-    if a.save_last:
-        best_ep, best_m, best_p = ep, m, pr          # always the latest epoch
-    elif m["auroc"] > best:
-        best, best_ep, best_m, best_p = m["auroc"], ep, m, pr
-        torch.save(net.state_dict(), f"{a.out}/{name}.pt")
+def _metrics(
+    labels: np.ndarray,
+    probabilities: np.ndarray,
+    races: np.ndarray,
+) -> dict[str, float]:
+    metrics = {
+        "auroc": float(roc_auc_score(labels, probabilities)),
+        "ece": _expected_calibration_error(labels, probabilities),
+    }
+    for race in np.unique(races):
+        race_mask = races == race
+        metrics[f"auroc_{race}"] = float(
+            roc_auc_score(labels[race_mask], probabilities[race_mask])
+        )
+    return metrics
 
-if a.save_last:
-    torch.save(net.state_dict(), f"{a.out}/{name}.pt")
 
-print(f"\n{'final' if a.save_last else 'best'} epoch {best_ep}:", json.dumps(best_m, indent=1))
-np.save(f"{a.out}/{name}_probs.npy", best_p)        # saved for the 5-seed ensemble
-json.dump(dict(args=vars(a), best_epoch=best_ep, metrics=best_m), open(f"{a.out}/{name}.json", "w"), indent=1)
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Train an RNFLT image classifier.")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--bs", "--batch-size", dest="bs", type=int, default=32)
+    parser.add_argument("--lr", "--learning-rate", dest="lr", type=float, default=3e-4)
+    parser.add_argument("--wd", "--weight-decay", dest="wd", type=float, default=1e-4)
+    parser.add_argument("--arch", default="resnet18")
+    parser.add_argument("--pretrained", action="store_true")
+    parser.add_argument("--aug", action="store_true")
+    parser.add_argument(
+        "--use_mask", "--use-mask", dest="use_mask", action="store_true"
+    )
+    parser.add_argument(
+        "--split_col", "--split-col", dest="split_col", default="dev_split"
+    )
+    parser.add_argument(
+        "--train_split", "--train-split", dest="train_split", default="dev_train"
+    )
+    parser.add_argument(
+        "--eval_split", "--eval-split", dest="eval_split", default="dev_val"
+    )
+    parser.add_argument("--norm_path", "--norm-path", dest="norm_path", default=None)
+    parser.add_argument("--mask_path", "--mask-path", dest="mask_path", default=None)
+    parser.add_argument(
+        "--save_last",
+        "--save-last",
+        dest="save_last",
+        action="store_true",
+        help="Save the final-epoch model instead of the best-AUROC model.",
+    )
+    parser.add_argument(
+        "--final",
+        action="store_true",
+        help="Required when evaluating a test split.",
+    )
+    parser.add_argument("--out", type=Path, default=Path("runs"))
+    args = parser.parse_args()
+
+    if args.epochs < 1 or args.bs < 1:
+        parser.error("--epochs and --bs must be positive.")
+    if args.eval_split in {"test", "random_test"} and not args.final:
+        parser.error("Pass --final to evaluate a test split.")
+    return args
+
+
+def main() -> None:
+    args = _parse_args()
+    torch.manual_seed(args.seed)
+    np.random.seed(args.seed)
+    device = _device()
+
+    train_data = RNFLTDataset(
+        args.split_col,
+        args.train_split,
+        aug=args.aug,
+        use_mask=args.use_mask,
+        norm_path=args.norm_path,
+        mask_path=args.mask_path,
+    )
+    eval_data = RNFLTDataset(
+        args.split_col,
+        args.eval_split,
+        use_mask=args.use_mask,
+        norm_path=args.norm_path,
+        mask_path=args.mask_path,
+    )
+    train_loader = DataLoader(
+        train_data, batch_size=args.bs, shuffle=True, drop_last=True
+    )
+    eval_loader = DataLoader(eval_data, batch_size=64, shuffle=False)
+
+    input_channels = 2 if args.use_mask else 1
+    model = getattr(torchvision.models, args.arch)(
+        weights="DEFAULT" if args.pretrained else None
+    )
+    pretrained_weights = model.conv1.weight.data
+    model.conv1 = nn.Conv2d(
+        input_channels, 64, kernel_size=7, stride=2, padding=3, bias=False
+    )
+    if args.pretrained:
+        model.conv1.weight.data = (
+            pretrained_weights.mean(dim=1, keepdim=True)
+            .repeat(1, input_channels, 1, 1)
+            / input_channels
+        )
+    model.fc = nn.Linear(model.fc.in_features, 1)
+    model = model.to(device)
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=args.lr, weight_decay=args.wd
+    )
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, args.epochs)
+    criterion = nn.BCEWithLogitsLoss()
+    run_name = f"{args.arch}_seed{args.seed}"
+    args.out.mkdir(parents=True, exist_ok=True)
+
+    best_auc = -1.0
+    best_epoch = -1
+    best_metrics: dict[str, float] | None = None
+    best_probabilities: np.ndarray | None = None
+
+    for epoch in range(args.epochs):
+        model.train()
+        total_loss = 0.0
+        for images, labels in train_loader:
+            images = images.to(device)
+            labels = labels.to(device)
+            optimizer.zero_grad()
+            loss = criterion(model(images).squeeze(1), labels)
+            loss.backward()
+            optimizer.step()
+            total_loss += loss.item()
+        scheduler.step()
+
+        probabilities = _predict(model, eval_loader, device)
+        metrics = _metrics(eval_data.labels, probabilities, eval_data.races)
+        print(
+            f"epoch {epoch:02d}: loss={total_loss / len(train_loader):.4f} "
+            f"val_auroc={metrics['auroc']:.4f} val_ece={metrics['ece']:.4f}"
+        )
+
+        is_final_epoch = epoch == args.epochs - 1
+        is_best_epoch = metrics["auroc"] > best_auc
+        should_save = (args.save_last and is_final_epoch) or (
+            not args.save_last and is_best_epoch
+        )
+        if should_save:
+            torch.save(model.state_dict(), args.out / f"{run_name}.pt")
+            best_epoch = epoch
+            best_metrics = metrics
+            best_probabilities = probabilities
+            best_auc = metrics["auroc"]
+
+    if best_metrics is None or best_probabilities is None:
+        raise RuntimeError("Training completed without saving a model.")
+
+    print(
+        f"\n{'final' if args.save_last else 'best'} epoch {best_epoch}: "
+        f"{json.dumps(best_metrics, indent=2)}"
+    )
+    np.save(args.out / f"{run_name}_probs.npy", best_probabilities)
+    with (args.out / f"{run_name}.json").open("w") as results_file:
+        json.dump(
+            {
+                "args": vars(args) | {"out": str(args.out)},
+                "best_epoch": best_epoch,
+                "metrics": best_metrics,
+            },
+            results_file,
+            indent=2,
+        )
+
+
+if __name__ == "__main__":
+    main()

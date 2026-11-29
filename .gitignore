@@ -3,15 +3,21 @@
 __pycache__/
 *.pyc
 
-# Data: 48 GB raw + processed; each teammate downloads Harvard-GF and runs scripts/preprocess.py
+# Downloaded Harvard-GF data and generated arrays
+data/raw/
+data/processed/oct_files.txt
+data/processed/random_split.csv
+data/processed/norm_stats_random.json
 
 # Model weights and checkpoints (RETFound, trained models)
 /weights/
 *.pth
 *.ckpt
 *.safetensors
+*.pt
 results/checkpoints/
 results/preds/
+results/random_split*/
 
 # Large arrays anywhere in the repo
 *.npy

@@ -1,32 +1,76 @@
-import numpy as np, pandas as pd, torch
-import torch.nn.functional as F
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn.functional as functional
 from torch.utils.data import Dataset
 
-D = "data/processed"
+if __package__:
+    from .random_split import PROJECT_ROOT, attach_random_split
+else:
+    from random_split import PROJECT_ROOT, attach_random_split
+
+
+DATA_DIR = PROJECT_ROOT / "data" / "processed"
+
 
 class RNFLTDataset(Dataset):
-    """RNFLT maps, already cleaned and normalized by preprocess.py.
-    Inputs: the map only (optionally + validity mask). Never md, tds, or race.
-    race is returned separately for per-group fairness metrics."""
+    """Load normalized RNFLT maps, labels, and race metadata for one split."""
 
-    def __init__(self, split_col, split_name, aug=False, use_mask=False, max_shift=10):
-        meta = pd.read_csv(f"{D}/meta.csv")
-        idx = np.where(meta[split_col] == split_name)[0]
-        self.x = np.load(f"{D}/rnflt_norm.npy", mmap_mode="r")[idx].copy()
-        self.m = np.load(f"{D}/rnflt_mask.npy", mmap_mode="r")[idx].copy() if use_mask else None
-        self.y = meta.glaucoma.values[idx].astype(np.float32)
-        self.race = meta.race.values[idx]
-        self.aug, self.max_shift = aug, max_shift
+    def __init__(
+        self,
+        split_col: str,
+        split_name: str,
+        aug: bool = False,
+        use_mask: bool = False,
+        max_shift: int = 10,
+        norm_path: str | Path | None = None,
+        mask_path: str | Path | None = None,
+    ) -> None:
+        metadata = pd.read_csv(DATA_DIR / "meta.csv")
+        if split_col == "random_split":
+            metadata = attach_random_split(metadata)
+        if split_col not in metadata.columns:
+            raise ValueError(f"Metadata does not contain split column {split_col!r}.")
 
-    def __len__(self):
-        return len(self.y)
+        indices = np.flatnonzero(metadata[split_col].to_numpy() == split_name)
+        if not indices.size:
+            raise ValueError(f"No rows found for {split_col}={split_name}.")
 
-    def __getitem__(self, i):
-        x = torch.from_numpy(self.x[i]).unsqueeze(0)           # (1, 200, 200)
-        if self.m is not None:
-            x = torch.cat([x, torch.from_numpy(self.m[i]).unsqueeze(0)], 0)
-        if self.aug:                                           # small random translation, zero-filled
-            s = self.max_shift
-            dx, dy = np.random.randint(-s, s + 1, 2)
-            x = F.pad(x, (s, s, s, s))[:, s + dy: s + dy + 200, s + dx: s + dx + 200]
-        return x, torch.tensor(self.y[i])
+        normalized_path = Path(norm_path) if norm_path else DATA_DIR / "rnflt_norm.npy"
+        self.images = np.load(normalized_path, mmap_mode="r")[indices].copy()
+        if use_mask:
+            valid_mask_path = (
+                Path(mask_path) if mask_path else DATA_DIR / "rnflt_mask.npy"
+            )
+            self.mask = np.load(valid_mask_path, mmap_mode="r")[indices].copy()
+        else:
+            self.mask = None
+
+        self.labels = metadata["glaucoma"].to_numpy()[indices].astype(np.float32)
+        self.races = metadata["race"].to_numpy()[indices]
+        self.augment = aug
+        self.max_shift = max_shift
+
+    def __len__(self) -> int:
+        return len(self.labels)
+
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
+        image = torch.from_numpy(self.images[index]).unsqueeze(0)
+        if self.mask is not None:
+            valid_mask = torch.from_numpy(self.mask[index]).unsqueeze(0)
+            image = torch.cat((image, valid_mask), dim=0)
+
+        if self.augment:
+            shift = self.max_shift
+            dx, dy = np.random.randint(-shift, shift + 1, size=2)
+            image = functional.pad(image, (shift, shift, shift, shift))
+            image = image[
+                :,
+                shift + dy : shift + dy + 200,
+                shift + dx : shift + dx + 200,
+            ]
+
+        label = torch.tensor(self.labels[index])
+        return image, label
