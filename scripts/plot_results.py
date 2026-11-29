@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.calibration import calibration_curve
-from sklearn.metrics import roc_curve
+from sklearn.metrics import roc_auc_score, roc_curve
 from src.eval.metrics import ece
 
 SUMMARY = "results/summary_ref_cnn3d.csv"
@@ -66,12 +66,22 @@ def spearman(x: np.ndarray, y: np.ndarray) -> float:
     return float(np.corrcoef(rx, ry)[0, 1])
 
 
-def ensemble(model):
-    files = sorted(glob.glob(f"results/preds/{model}_seed*_test.csv"))
-    assert files, f"no test predictions for {model}"
+def ensemble(model, split="test"):
+    files = sorted(glob.glob(f"results/preds/{model}_seed*_{split}.csv"))
+    assert files, f"no {split} predictions for {model}"
     d = pd.concat(pd.read_csv(f) for f in files)
-    return d.groupby("filename").agg(prob=("prob", "mean"), label=("label", "first"),
-                                     race=("race", "first")).reset_index()
+    agg = dict(prob=("prob", "mean"), prob_std=("prob", "std"),
+               label=("label", "first"), race=("race", "first"))
+    if "md" in d:                                   # logreg prediction files have no md
+        agg["md"] = ("md", "first")
+    return d.groupby("filename").agg(**agg).reset_index()
+
+
+def val_threshold(model):
+    """Youden's J on val, same rule as scripts/fairness.py."""
+    v = ensemble(model, "val")
+    fpr, tpr, thr = roc_curve(v.label, v.prob)
+    return float(thr[np.argmax(tpr - fpr)])
 
 
 # 1. AUROC with 95% CI, every model
@@ -216,6 +226,93 @@ def fig_roc(t, s, out, style):
     save(fig, out, "roc", s)
 
 
+# 6. Fairness of the best model: error types and matched-severity AUROC by race
+BEST = "late_oct3d+rnflt+tab"
+RACES = ["asian", "black", "white"]
+SEVERITY = ["mild", "moderate", "severe"]
+
+
+def fig_fairness(s, out, style):
+    e = ensemble(BEST)
+    t = val_threshold(BEST)
+    e["pred"] = (e.prob >= t).astype(int)
+    e["severity"] = pd.cut(e.md, [-np.inf, -12, -6, np.inf], labels=["severe", "moderate", "mild"])
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(s["w"], s["w"] * (0.42 if style == "report" else 0.38)))
+    w = 0.26
+    for k, race in enumerate(RACES):
+        x = e[e.race == race]
+        pos, neg = x[x.label == 1], x[x.label == 0]
+        rates = [(pos.pred.mean(), len(pos)), (neg.pred.mean(), len(neg))]   # TPR, FPR
+        for j, (r, n) in enumerate(rates):
+            err = 1.96 * np.sqrt(r * (1 - r) / n)
+            a1.bar(j + (k - 1) * w, r, w * 0.92, yerr=err, color=RACE_COLOR[race],
+                   error_kw=dict(ecolor=INK, lw=s["lw"] * 0.5), label=race.capitalize() if j == 0 else None)
+            a1.text(j + (k - 1) * w, r + err + 0.015, f"{r:.2f}", ha="center", fontsize=s["font"] * 0.8)
+        h = x[x.label == 0]
+        for j, sev in enumerate(SEVERITY):
+            p = x[(x.label == 1) & (x.severity == sev)]
+            y = pd.concat([h, p])
+            auc = roc_auc_score(y.label, y.prob)
+            xj = j + (k - 1) * 0.25
+            a2.plot(xj, auc, "o", color=RACE_COLOR[race], ms=s["ms"], mec="white", mew=0.8)
+            a2.text(xj, auc - 0.012, f"{auc:.2f}", ha="center", va="top", fontsize=s["font"] * 0.75)
+    a1.set_xticks([0, 1], ["Glaucoma caught\n(TPR)", "Healthy eyes flagged\n(FPR)"])
+    a1.set(ylim=(0, 1), ylabel="Rate at val threshold")
+    a1.grid(axis="x", visible=False)
+    a1.legend(loc="upper right", fontsize=s["font"] * 0.9)
+    a1.set_title(f"Error types (threshold {t:.2f} from val)", loc="left")
+    a2.set_xticks(range(3), [f"{v}\n(MD {r})" for v, r in zip(["Mild", "Moderate", "Severe"],
+                                                              ["> -6", "-6 to -12", "< -12"])])
+    a2.set(ylim=(0.68, 1.0), xlim=(-0.45, 2.45), ylabel="AUROC: healthy vs this severity")
+    a2.grid(axis="x", visible=False)
+    a2.set_title("Matched severity: gap is in early disease", loc="left")
+    fig.suptitle(f"Fairness of the best model ({NAME[BEST]}, test, 300 per race)",
+                 x=0.02, ha="left", fontsize=s["font"] * 1.1)
+    fig.tight_layout()
+    save(fig, out, "fairness", s)
+
+
+# 7. Risk-coverage: abstaining on the most uncertain patients
+PARTS = ["cnn3d", "single_rnflt", "single_tab"]
+SIGNAL_COLOR = {"entropy": "#2a78d6", "margin": "#1baf7a", "seed_sd": "#eb6834", "modality_sd": "#8a8984"}
+
+
+def fig_risk_coverage(s, out, style):
+    t = val_threshold(BEST)
+    e = ensemble(BEST)
+    p = e.prob.clip(1e-6, 1 - 1e-6)
+    e["entropy"] = -(p * np.log(p) + (1 - p) * np.log(1 - p))
+    e["margin"] = -(e.prob - t).abs()
+    e["seed_sd"] = e.prob_std
+    parts = pd.concat([ensemble(m).set_index("filename").prob.rename(m) for m in PARTS], axis=1)
+    e["modality_sd"] = e.filename.map(parts.std(axis=1))
+    e["wrong"] = ((e.prob >= t).astype(int) != e.label).astype(int)
+    cov = np.linspace(0.3, 1, 71)
+
+    def curve(x, sig):
+        x = x.sort_values(sig)
+        return [x.iloc[: max(1, int(round(c * len(x))))].wrong.mean() for c in cov]
+
+    fig, (a1, a2) = plt.subplots(1, 2, sharey=True,
+                                 figsize=(s["w"], s["w"] * (0.42 if style == "report" else 0.38)))
+    for sig, c in SIGNAL_COLOR.items():
+        a1.plot(cov, curve(e, sig), color=c, lw=s["lw"], label=sig)
+    for race in RACES:
+        x = e[e.race == race]
+        a2.plot(cov, curve(x, "entropy"), color=RACE_COLOR[race], lw=s["lw"],
+                label=f"{race.capitalize()} ({x.wrong.sum()} errors)")
+    for ax in (a1, a2):
+        ax.set_xlabel("Coverage (share of patients the model decides)")
+        ax.set_xlim(1.0, 0.3)
+        ax.legend(loc="upper right", fontsize=s["font"] * 0.85)
+    a1.set_ylabel("Error rate on decided patients")
+    a1.set_title("All patients, by uncertainty signal", loc="left")
+    a2.set_title("By race, abstaining by entropy", loc="left")
+    fig.suptitle(f"Risk-coverage on test ({NAME[BEST]})", x=0.02, ha="left", fontsize=s["font"] * 1.1)
+    fig.tight_layout()
+    save(fig, out, "risk_coverage", s)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--style", default="both", choices=["report", "slides", "both"])
@@ -233,6 +330,8 @@ def main():
         fig_gate_reliance(s, out, style)
         fig_calibration(s, out, style)
         fig_roc(t, s, out, style)
+        fig_fairness(s, out, style)
+        fig_risk_coverage(s, out, style)
         print("saved to", out)
 
 

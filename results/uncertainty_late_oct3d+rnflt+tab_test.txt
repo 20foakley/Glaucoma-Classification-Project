@@ -22,3 +22,5 @@ late_oct3d+rnflt+tab  threshold 0.469  test errors 182/900
    asian  errors  52/300  AUROC 0.771
    black  errors  72/300  AUROC 0.683
    white  errors  58/300  AUROC 0.785
+
+   risk-coverage figure: scripts/plot_results.py -> results/figs/*/risk_coverage.*

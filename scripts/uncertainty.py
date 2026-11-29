@@ -1,9 +1,6 @@
 import argparse
 import os
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score
@@ -62,16 +59,7 @@ def main():
         y = d[d["race"] == r]
         print(f"   {r:6s} errors {y['wrong'].sum():3d}/{len(y)}  AUROC {roc_auc_score(y['wrong'], y[best]):.3f}")
 
-    os.makedirs("results/figures", exist_ok=True)
-    fig, ax = plt.subplots(figsize=(5, 4))
-    grid = np.linspace(0.3, 1, 50)
-    for s in SIGNALS:
-        xs = d.sort_values(s)
-        ax.plot(grid, [xs.iloc[: int(c * len(xs))]["wrong"].mean() for c in grid], label=s)
-    ax.set_xlabel("coverage (fraction of patients the model decides)")
-    ax.set_ylabel("error rate on kept patients")
-    ax.legend(); ax.set_title(f"Risk-coverage, {a.model}, test")
-    fig.tight_layout(); fig.savefig("results/figures/risk_coverage_test.png", dpi=150)
+    print("\n   risk-coverage figure: scripts/plot_results.py -> results/figs/*/risk_coverage.*")
     d.to_csv(f"results/uncertainty_{a.model}_test.csv", index=False)
 
 

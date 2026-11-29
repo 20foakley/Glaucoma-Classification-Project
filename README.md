@@ -73,7 +73,8 @@ Run from the repo root. Scripts that import `src` need `PYTHONPATH=.` (or use `p
 | 15. Gate analysis | `PYTHONPATH=. python scripts/analyze_gates.py --model gmu_rnflt+tab --split val` | Gates vs uncertainty, severity, scan quality, race, within label (`results/gates_*.txt`) |
 | 16. Input ablation | `PYTHONPATH=. python scripts/ablate_inputs.py --model gmu_rnflt+tab --split val` | Reliance on each input vs the gates (`results/ablate_*.txt`) |
 | 17. Fairness | `PYTHONPATH=. python scripts/fairness.py` | Per-race AUROC, calibration, error rates at a val threshold, severity-matched AUROC, per-race paired tests (`results/fairness_*.txt`) |
-| 18. Uncertainty | `PYTHONPATH=. python scripts/uncertainty.py` | Which signal flags wrong predictions, accuracy when abstaining, who gets deferred (`results/uncertainty_*.txt`, `results/figures/risk_coverage_test.png`) |
+| 18. Uncertainty | `PYTHONPATH=. python scripts/uncertainty.py` | Which signal flags wrong predictions, accuracy when abstaining, who gets deferred (`results/uncertainty_*.txt`) |
+| 19. Figures | `PYTHONPATH=. python scripts/plot_results.py` | Report (PDF + PNG) and slide (PNG) versions of every figure in `results/figs/{report,slides}/` |
 
 Steps 5–7 must run before `GFDataset` can be used.
 
@@ -157,6 +158,20 @@ PYTHONPATH=. python scripts/uncertainty.py | tee results/uncertainty_late_oct3d+
 ```
 
 `uncertainty.py` imports helpers from `scripts/fairness.py`, so it also needs `PYTHONPATH=.`. The per-patient tables (`results/fairness_*.csv`, `results/uncertainty_*.csv`) are git-ignored.
+
+### Figures (step 19)
+
+`plot_results.py` draws every figure twice, in `results/figs/report/` (6.5 in wide, PDF + PNG, for the LaTeX report) and `results/figs/slides/` (larger fonts, PNG, for the deck). `--style report` or `--style slides` draws only one set. It reads `results/summary_ref_cnn3d.csv`, the test prediction files, and the per-patient `results/ablate_*_test.csv` tables, so run steps 12 and 16 (on test) first.
+
+| File | Shows |
+|---|---|
+| `auroc_ci` | Test AUROC with 95% CI for every model, coloured by family |
+| `auroc_by_race` | AUROC with CI per race for every model |
+| `roc` | ROC curves of the headline models |
+| `calibration` | Reliability diagrams with ECE for six models |
+| `gate_vs_reliance` | GMU gate vs measured RNFLT reliance (ablation), healthy vs glaucoma, with and without modality dropout |
+| `fairness` | Best model: TPR and FPR by race at the val threshold, and AUROC by race at matched severity |
+| `risk_coverage` | Best model: error rate vs coverage for four uncertainty signals, and per race when abstaining by entropy (each race ranked separately) |
 
 ### Processed files (`data/processed/`)
 
@@ -358,7 +373,7 @@ Abstaining on the most uncertain cases by entropy:
 | 70% | 0.871 | 0.919 | 0.31 |
 | 50% | 0.920 | 0.949 | 0.49 |
 
-Entropy flags errors less well for Black patients (AUROC 0.683, 72 errors) than for Asian (0.771, 52 errors) or White patients (0.785, 58 errors). Curves for all four signals: `results/figures/risk_coverage_test.png`.
+Entropy flags errors less well for Black patients (AUROC 0.683, 72 errors) than for Asian (0.771, 52 errors) or White patients (0.785, 58 errors). Curves for all four signals and per race: `results/figs/report/risk_coverage.pdf`.
 
 The ablation replaces an input with an average the model never saw in training, so "effect" partly measures the model's reaction to an unusual input; the comparison between models and between gate and share is still like for like.
 
@@ -397,7 +412,7 @@ GRAFT-Glaucoma/
 │   └── utils/            # calibration, fairness helpers
 ├── configs/         # experiment configs (YAML)
 ├── notebooks/       # exploration (clear outputs before committing)
-├── results/         # figures, summary_ref_*.csv, *.txt analysis summaries; preds/, checkpoints/,
+├── results/         # figs/{report,slides}/, summary_ref_*.csv, *.txt analysis summaries; preds/, checkpoints/,
 │                    #   gates_*.csv, ablate_*.csv, fairness_*.csv and uncertainty_*.csv
 │                    #   are per-patient and git-ignored
 ├── weights/         # NOT in git: pretrained weights (e.g. RETFound)
