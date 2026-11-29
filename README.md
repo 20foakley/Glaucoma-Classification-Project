@@ -69,6 +69,9 @@ Run from the repo root. Scripts that import `src` need `PYTHONPATH=.` (or use `p
 | 11. Late fusion | `python scripts/late_fusion.py --inputs single_rnflt single_tab --name late_rnflt+tab` | `results/preds/late_rnflt+tab_seed{k}_{val,test}.csv` |
 | 12. Results table | `PYTHONPATH=. python scripts/summarize.py --ref single_tab --out results/summary_ref_tab.csv` | One row per model: AUROC with 95% CI, ECE, per-race AUROC, paired test vs `--ref` |
 | 13. Import 3D OCT CNN predictions | `python scripts/import_cnn_3d.py` | `results/preds/cnn3d_seed{k}_{val,test}.csv` |
+| 14. Split check | `PYTHONPATH=. python scripts/split_check.py --model logreg` | Split description, severity mix, repeated CV noise band (`results/split_check_*.txt`) |
+| 15. Gate analysis | `PYTHONPATH=. python scripts/analyze_gates.py --model gmu_rnflt+tab --split val` | Gates vs uncertainty, severity, scan quality, race, within label (`results/gates_*.txt`) |
+| 16. Input ablation | `PYTHONPATH=. python scripts/ablate_inputs.py --model gmu_rnflt+tab --split val` | Reliance on each input vs the gates (`results/ablate_*.txt`) |
 
 Steps 5–7 must run before `GFDataset` can be used.
 
@@ -120,6 +123,23 @@ PYTHONPATH=. python scripts/summarize.py --ref cnn3d          --out results/summ
 ```
 
 Check: `cnn3d` should get ensemble test AUROC 0.853, matching the `cnn` branch.
+
+### Gate analysis and input ablation (steps 15–16)
+
+`analyze_gates.py` reads the GMU prediction files: gate weights by label, race, severity and scan quality (also within each label, since the gate tracks the label), per-seed correlations, and which uncertainty signal flags wrong predictions.
+
+`ablate_inputs.py` tests whether the gates are faithful. It loads each checkpoint and scores every patient with one input replaced by its training-set mean (the mean RNFLT map, or the mean tabular vector); the model runs again, so the gate is recomputed. The **effect** of an input is |logit(full) − logit(without it)| and its **share** is that effect over the sum for all inputs. Comparing gate with share is a real test, unlike the `prob_no_<branch>` leave-one-out check from `--p_drop`, where share equals the gate by construction (the GMU head is linear after the gate). It also runs on concat (shares only).
+
+```bash
+for m in gmu_rnflt+tab gmu_rnflt+tab_pd15; do
+  PYTHONPATH=. python scripts/analyze_gates.py --model $m --split val | tee results/gates_${m}_val.txt
+done
+for m in gmu_rnflt+tab gmu_rnflt+tab_pd15 concat_rnflt+tab; do
+  PYTHONPATH=. python scripts/ablate_inputs.py --model $m --split val | tee results/ablate_${m}_val.txt
+done
+```
+
+Develop on val; run `--split test` once at the end. The per-patient tables (`results/gates_*.csv`, `results/ablate_*.csv`) are git-ignored.
 
 ### Processed files (`data/processed/`)
 
@@ -234,6 +254,35 @@ GMU gate weights (test, 5 seeds pooled):
 | Glaucoma / healthy | 0.73 / 0.30 |
 | Asian / Black / White | 0.50 / 0.60 / 0.49 |
 
+### Gates vs actual reliance (val, n = 300, 5 seeds)
+
+From `results/ablate_*_val.txt` and `results/gates_*_val.txt`. "Without X": input X replaced by its training-set mean. Test has not been run yet.
+
+| | GMU | GMU + modality dropout | Concat |
+|---|---|---|---|
+| Val AUROC, full model | 0.837 | 0.842 | 0.835 |
+| without RNFLT | **0.717** | 0.796 | 0.800 |
+| without tabular | 0.823 | 0.833 | 0.807 |
+| Actual RNFLT share of the effect | 0.82 | 0.77 | 0.64 |
+| Mean `gate_rnflt` | 0.56 | 0.73 | – |
+| Spearman(gate, share), per-seed mean ± SD | 0.45 ± 0.20 | 0.41 ± 0.13 | – |
+| … healthy eyes only | **0.07** ± 0.19 | 0.32 ± 0.21 | – |
+| … glaucoma eyes only | 0.67 ± 0.15 | 0.59 ± 0.08 | – |
+| Mean \|gate − share\| | 0.33 | 0.19 | – |
+| Mean `gate_rnflt` after RNFLT is removed | 0.56 → 0.77 (more weight on the removed input) | 0.73 → 0.54 (weight moves away) | – |
+
+Mean `gate_rnflt` vs actual RNFLT share, by race (plain GMU, val):
+
+| | Healthy: gate | Healthy: share | Glaucoma: gate | Glaucoma: share |
+|---|---|---|---|---|
+| Asian | 0.29 | 0.83 | 0.70 | 0.84 |
+| Black | **0.43** | 0.83 | 0.75 | 0.85 |
+| White | 0.29 | 0.76 | 0.73 | 0.79 |
+
+Uncertainty (plain GMU, val): prediction entropy flags wrong predictions with AUROC 0.75, gate entropy 0.70, seed disagreement 0.69. Within glaucoma eyes the gate tracks prediction confidence (Spearman with entropy −0.83); within healthy eyes it does not (+0.13).
+
+The ablation replaces an input with an average the model never saw in training, so "effect" partly measures the model's reaction to an unusual input; the comparison between models and between gate and share is still like for like.
+
 Takeaways:
 
 - **Best model: late fusion of all three inputs** (3D OCT + 2D RNFLT + tabular), 0.872, a small but significant gain over 2D + tabular (+0.008, p = 0.011). Val agrees (0.866, the highest), so the choice does not rest on test.
@@ -241,7 +290,11 @@ Takeaways:
 - Every fusion model significantly beats RNFLT alone; of the 2D models, only late fusion also significantly beats tabular alone.
 - The learned fusion heads (GMU, concat) do not beat simply averaging separately trained models; GMU vs concat is not significant, and modality dropout does not change GMU's accuracy.
 - Calibration: the 3D CNN alone is best (ECE 0.028); averaging it with the tabular model raises ECE (3D + tab 0.070).
-- The GMU gates are close to all-or-nothing and mostly follow the predicted class (RNFLT for glaucoma-looking eyes, tabular for healthy-looking ones), so they act as part of the classifier rather than as a clean measure of which input the model trusts. With modality dropout the gates shift to RNFLT for everyone (≈0.73 on val). Their agreement with leave-one-out contributions is built into the GMU's linear head, so it is not evidence of faithfulness; that needs an input-level ablation.
+- **GMU gates are not faithful explanations.** They are close to all-or-nothing and follow the predicted class (RNFLT for glaucoma-looking eyes, tabular for healthy-looking ones), but input ablation shows the plain GMU relies on RNFLT for about 80% of its decision in every group. For healthy eyes the gate (≈0.29) and the actual reliance (≈0.83) are unrelated (Spearman 0.07), and removing RNFLT moves the gate *towards* RNFLT.
+- The higher `gate_rnflt` for healthy Black eyes (0.43 vs 0.29) does not correspond to any difference in actual reliance (share 0.83 for both), so it should not be read as the model treating Black patients differently.
+- **Modality dropout** does not change accuracy but makes the model more robust to a missing RNFLT input (val AUROC 0.796 vs 0.717 without RNFLT) and brings the gates closer to actual reliance (mean gap 0.19 vs 0.33; the gate now moves away from a removed input). Agreement is still only moderate (Spearman ≈ 0.4).
+- Concat uses the two inputs more evenly (RNFLT share 0.64); removing either costs about 0.03 val AUROC.
+- The `prob_no_<branch>` leave-one-out agreement (Spearman 0.99) is built into the GMU's linear head and is not evidence of faithfulness.
 - Every model is weakest for Black patients (≈0.80–0.81 vs ≈0.87–0.90), and fusion does not close that gap.
 - The official test set is easier than held-out CV folds for both logistic regression and gradient boosting (`results/split_check_*.txt`), so absolute test AUROCs are likely a few points optimistic; model comparisons are paired on the same patients and unaffected.
 
@@ -260,7 +313,8 @@ GRAFT-Glaucoma/
 │   └── utils/            # calibration, fairness helpers
 ├── configs/         # experiment configs (YAML)
 ├── notebooks/       # exploration (clear outputs before committing)
-├── results/         # figures, summary_ref_*.csv; preds/ and checkpoints/ are git-ignored
+├── results/         # figures, summary_ref_*.csv, *.txt analysis summaries; preds/, checkpoints/,
+│                    #   gates_*.csv and ablate_*.csv are per-patient and git-ignored
 ├── weights/         # NOT in git: pretrained weights (e.g. RETFound)
 └── requirements.txt
 ```
