@@ -426,7 +426,7 @@ Takeaways:
 
 ## What went wrong or did not work
 
-- **Learned fusion did not pay off.** Concat and GMU were the main fusion idea, and neither beat averaging. Veda's 2D + 3D concat also came out worse than the 3D CNN alone.
+- **Learned fusion did not pay off.** Concat and GMU were the main fusion idea, and neither beat averaging. 2D + 3D concat also came out worse than the 3D CNN alone.
 - **The first faithfulness check was misleading.** Leave-one-out (`prob_no_<branch>`) agreed almost perfectly with the gates (Spearman 0.99), but for a GMU with a linear head that agreement holds by construction, so it proves nothing. We replaced it with input ablation (`ablate_inputs.py`), which showed the gates are **not** faithful:
   - the gate understates RNFLT reliance by about 0.3
   - for healthy eyes, gate and reliance are unrelated (Spearman 0.04 on test)
