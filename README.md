@@ -397,6 +397,48 @@ Takeaways:
 - **Abstention does not help the group that needs it.** Black patients are deferred only in proportion (21% at 80% coverage) despite having the most errors, because their errors are confident: entropy flags them worse (0.68 vs 0.77–0.79).
 - The official test set is easier than held-out CV folds for both logistic regression and gradient boosting (`results/split_check_*.txt`), so absolute test AUROCs are likely a few points optimistic; model comparisons are paired on the same patients and unaffected.
 
+## Final model
+
+**Late fusion of three separately trained models**, each with 5 seeds: the 3D OCT CNN (r3d_18 on 64³ volumes), the 2D RNFLT CNN (ResNet-18) and the tabular MLP (12 features). For each patient we average their predicted probabilities. Test AUROC 0.872 [0.848, 0.894], val 0.866; both are the highest of every model we trained. It was chosen on val, and test agrees.
+
+## Summary
+
+| Tried | Result | Kept? |
+|---|---|---|
+| Late fusion (average the probabilities) | Best at every step: 2D + tab 0.864, then 3D + 2D + tab 0.872 | ✓ final model |
+| Concat fusion (learned, end to end) | 0.855, below late fusion (p = 0.061) | ✗ |
+| GMU fusion (learned gate, end to end) | 0.860, not better than concat (p = 0.22) or late fusion (p = 0.45) | ✗ for accuracy; used for the gate analysis |
+| GMU + modality dropout | Same accuracy (0.859), much more robust when RNFLT is missing, gates closer to actual reliance | analysis only |
+| 3D OCT CNN in place of the 2D RNFLT CNN | 3D + tab ≈ 2D + tab (p = 0.67) | ✓ both are inputs to the final model |
+| 2D + 3D concat fusion (`cnn` branch) | Worse than the 3D CNN alone | ✗ |
+| GMU on 3D features | Not run: learned fusion never beat averaging in 2D, and the frozen 3D features would have been overfit on the training patients | ✗ |
+| GMU gates as explanations | Not faithful (see below) | negative finding |
+| Disagreement between modalities as an uncertainty signal | Weaker than plain entropy (0.64 vs 0.74) | negative finding |
+| Abstaining on uncertain cases | Raises accuracy (0.80 → 0.84 at 80% coverage), but does not help Black patients | finding |
+
+## What worked
+
+- **Simple averaging.** Training each model on its own and averaging the probabilities beat every learned fusion head. With 2100 training patients the learned heads have no advantage, and each separately trained model gets the full recipe.
+- **Adding the 3D CNN.** It is about as good as the 2D RNFLT CNN on its own, and adding it to 2D + tab gives a small but significant gain (+0.008, p = 0.011). Adding the tabular features to the 3D CNN helps clearly (+0.014, p = 0.006).
+- **Modality dropout.** It does not change accuracy, but the model loses much less when RNFLT is removed (AUROC 0.824 vs 0.746 without RNFLT, test) and its gates move the right way when an input is removed.
+- **Entropy as an uncertainty signal.** It is the simplest signal and the best one. Deferring the 20% least certain patients cuts errors by about a fifth.
+- **Fixed rules.** The same recipe for every model, 5 seeds, the last epoch kept, and every choice made on val, so the test comparisons are fair and paired on the same patients.
+
+## What went wrong or did not work
+
+- **Learned fusion did not pay off.** Concat and GMU were the main fusion idea, and neither beat averaging. Veda's 2D + 3D concat also came out worse than the 3D CNN alone.
+- **The first faithfulness check was misleading.** Leave-one-out (`prob_no_<branch>`) agreed almost perfectly with the gates (Spearman 0.99), but for a GMU with a linear head that agreement holds by construction, so it proves nothing. We replaced it with input ablation (`ablate_inputs.py`), which showed the gates are **not** faithful:
+  - the gate understates RNFLT reliance by about 0.3
+  - for healthy eyes, gate and reliance are unrelated (Spearman 0.04 on test)
+  - removing RNFLT moves the gate *towards* RNFLT
+- **The race difference in gates was a false lead.** Healthy Black eyes get a higher gate (0.39 vs 0.26–0.28), which looked like the model treating them differently, but their actual reliance is the same.
+- **Fusion cannot fix the fairness gap.** Every input is weakest for Black patients on its own (3D 0.80, RNFLT 0.79, tab 0.79), so averaging them keeps the gap (0.81 vs 0.89–0.90). The gap is false alarms on healthy Black eyes (FPR 0.30 vs 0.15–0.19), not missed glaucoma, and it is in mild and moderate disease. Adding 2D + tab to the 3D CNN helps Asian and White patients but not Black patients.
+- **Abstention does not protect the weakest group.** The model's mistakes on Black patients are mostly confident, so they are not sent to a clinician.
+- **Disagreement between modalities was a weak uncertainty signal.** We expected the 3D, RNFLT and tabular models to disagree when the model is wrong; they do, but less reliably than plain entropy.
+- **Calibration gets worse with averaging.** The 3D CNN alone has the best ECE (0.028); averaging pulls probabilities towards the middle (3-way 0.050, 3D + tab 0.070).
+- **The test set is easier than expected.** Repeated cross-validation on train + val shows the official test split is outside the expected noise band for both logistic regression and gradient boosting, so absolute test AUROCs are likely a few points optimistic. Comparisons between models are unaffected.
+- **A bug in `split_check.py`.** The first version used the whole pool size instead of the fold size for the noise band, which made the band about 2.2 times too wide and the test split look borderline. After the fix the test split is clearly outside the band.
+
 ## Repository layout
 
 ```
