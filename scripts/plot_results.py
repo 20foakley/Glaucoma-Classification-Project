@@ -2,6 +2,7 @@ import argparse, glob, os, textwrap
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter
 from sklearn.calibration import calibration_curve
 from sklearn.metrics import roc_auc_score, roc_curve
 from src.eval.metrics import ece
@@ -24,7 +25,6 @@ NAME = {
 }
 FAMILY = {"late": "Late fusion", "gmu": "Learned fusion", "concat": "Learned fusion",
           "cnn3d": "Single modality", "single": "Single modality", "logreg": "Baseline"}
-# fixed color per family (categorical slots 1-3, baseline in neutral gray)
 FAM_COLOR = {"Late fusion": "#2a78d6", "Learned fusion": "#eb6834",
              "Single modality": "#1baf7a", "Baseline": "#8a8984"}
 RACE_COLOR = {"asian": "#2a78d6", "black": "#eb6834", "white": "#1baf7a"}
@@ -32,7 +32,6 @@ LABEL_COLOR = {0: "#2a78d6", 1: "#eb6834"}
 INK, MUTED, GRID = "#3d3c39", "#8a8984", "#e6e5e0"
 
 STYLE = {
-    # report: NeurIPS \textwidth is 5.5 in; max_w caps the saved width so LaTeX never rescales the text
     "report": dict(font=8, w=5.5, max_w=5.5, dpi=300, ext=("pdf", "png"), ms=5, lw=1.4),
     "slides": dict(font=14, w=12.8, max_w=None, dpi=200, ext=("png",), ms=8, lw=2.2),
 }
@@ -79,7 +78,8 @@ def save(fig, out, name, s):
     if s.get("max_w"):
         fit_width(fig, s["max_w"])
     for ext in s["ext"]:
-        fig.savefig(f"{out}/{name}.{ext}", dpi=s["dpi"])
+        meta = {"CreationDate": None} if ext == "pdf" else None
+        fig.savefig(f"{out}/{name}.{ext}", dpi=s["dpi"], metadata=meta)
     plt.close(fig)
 
 
@@ -299,7 +299,12 @@ def fig_fairness(s, out, style):
 
 # 7. Risk-coverage: abstaining on the most uncertain patients
 PARTS = ["cnn3d", "single_rnflt", "single_tab"]
-SIGNAL_COLOR = {"entropy": "#2a78d6", "margin": "#1baf7a", "seed_sd": "#eb6834", "modality_sd": "#8a8984"}
+SIGNAL_STYLE = {
+    "entropy":     ("Entropy",                 "#6250d6", "-"),
+    "margin":      ("Distance from threshold", "#e87ba4", "-"),
+    "seed_sd":     ("Seed disagreement",       "#eda100", "--"),
+    "modality_sd": ("Modality disagreement",   "#008300", "--"),
+}
 
 
 def fig_risk_coverage(s, out, style):
@@ -319,17 +324,21 @@ def fig_risk_coverage(s, out, style):
         return [x.iloc[: max(1, int(round(c * len(x))))].wrong.mean() for c in cov]
 
     fig, (a1, a2) = plt.subplots(1, 2, sharey=True,
-                                 figsize=(s["w"], s["w"] * (0.42 if style == "report" else 0.38)))
-    for sig, c in SIGNAL_COLOR.items():
-        a1.plot(cov, curve(e, sig), color=c, lw=s["lw"], label=sig)
+                                 figsize=(s["w"], s["w"] * (0.55 if style == "report" else 0.4)))
+    for sig, (name, c, ls) in SIGNAL_STYLE.items():
+        a1.plot(cov, curve(e, sig), color=c, ls=ls, lw=s["lw"], label=name)
     for race in RACES:
         x = e[e.race == race]
         a2.plot(cov, curve(x, "entropy"), color=RACE_COLOR[race], lw=s["lw"],
                 label=f"{race.capitalize()} ({x.wrong.sum()} errors)")
     for ax in (a1, a2):
-        ax.set_xlabel("Coverage (share of patients the model decides)")
         ax.set_xlim(1.0, 0.3)
-        ax.legend(loc="upper right", fontsize=s["font"] * 0.85)
+        ax.xaxis.set_major_formatter(PercentFormatter(xmax=1, decimals=0))
+        ax.legend(loc="upper right", fontsize=s["font"] * (0.75 if ax is a1 else 0.85),
+                  handlelength=2.2)
+    fig.supxlabel("Coverage: share of patients the model decides   "
+                  "(← decides all  ·  defers more to a clinician →)",
+                  fontsize=s["font"])
     a1.set_ylabel("Error rate on decided patients")
     a1.set_title("All patients, by uncertainty signal", loc="left")
     a2.set_title("By race, abstaining by entropy", loc="left")
