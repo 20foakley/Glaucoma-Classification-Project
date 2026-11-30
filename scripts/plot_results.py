@@ -1,4 +1,4 @@
-import argparse, glob, os
+import argparse, glob, os, textwrap
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -32,8 +32,9 @@ LABEL_COLOR = {0: "#2a78d6", 1: "#eb6834"}
 INK, MUTED, GRID = "#3d3c39", "#8a8984", "#e6e5e0"
 
 STYLE = {
-    "report": dict(font=8.5, w=6.5, dpi=300, ext=("pdf", "png"), ms=5, lw=1.4),
-    "slides": dict(font=14, w=12.8, dpi=200, ext=("png",), ms=8, lw=2.2),
+    # report: NeurIPS \textwidth is 5.5 in; max_w caps the saved width so LaTeX never rescales the text
+    "report": dict(font=8, w=5.5, max_w=5.5, dpi=300, ext=("pdf", "png"), ms=5, lw=1.4),
+    "slides": dict(font=14, w=12.8, max_w=None, dpi=200, ext=("png",), ms=8, lw=2.2),
 }
 
 
@@ -53,14 +54,36 @@ def setup(style):
     return s
 
 
+def fit_width(fig, max_w):
+    target = max_w - 2 * float(plt.rcParams["savefig.pad_inches"])
+    w, h = fig.get_size_inches()
+    fig.set_size_inches(min(w, target), h)
+    fig.tight_layout()
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    titles = [getattr(fig, "_suptitle", None)]
+    titles += [t for ax in fig.axes for t in (ax.title, getattr(ax, "_left_title", None))]
+    wrapped = False
+    for t in titles:
+        txt = t.get_text() if t is not None else ""
+        if t is None or not txt or "\n" in txt:
+            continue
+        if t.get_window_extent(r).x1 / fig.dpi > target:
+            t.set_text(textwrap.fill(txt, width=len(txt) // 2 + 8))
+            wrapped = True
+    if wrapped:
+        fig.tight_layout()
+
+
 def save(fig, out, name, s):
+    if s.get("max_w"):
+        fit_width(fig, s["max_w"])
     for ext in s["ext"]:
         fig.savefig(f"{out}/{name}.{ext}", dpi=s["dpi"])
     plt.close(fig)
 
 
 def spearman(x: np.ndarray, y: np.ndarray) -> float:
-    """Spearman rho = Pearson correlation of average ranks (matches scipy.stats.spearmanr)."""
     rx = pd.Series(x).rank().to_numpy(dtype=float)
     ry = pd.Series(y).rank().to_numpy(dtype=float)
     return float(np.corrcoef(rx, ry)[0, 1])
@@ -70,15 +93,14 @@ def ensemble(model, split="test"):
     files = sorted(glob.glob(f"results/preds/{model}_seed*_{split}.csv"))
     assert files, f"no {split} predictions for {model}"
     d = pd.concat(pd.read_csv(f) for f in files)
-    agg = dict(prob=("prob", "mean"), prob_std=("prob", "std"),
+    agg: dict[str, tuple[str, str]] = dict(prob=("prob", "mean"), prob_std=("prob", "std"),
                label=("label", "first"), race=("race", "first"))
-    if "md" in d:                                   # logreg prediction files have no md
+    if "md" in d:
         agg["md"] = ("md", "first")
     return d.groupby("filename").agg(**agg).reset_index()
 
 
 def val_threshold(model):
-    """Youden's J on val, same rule as scripts/fairness.py."""
     v = ensemble(model, "val")
     fpr, tpr, thr = roc_curve(v.label, v.prob)
     return float(thr[np.argmax(tpr - fpr)])
@@ -89,7 +111,7 @@ def fig_auroc_ci(t, s, out, style):
     t = t.sort_values("ens_test_auc")
     pos = np.arange(len(t), dtype=float)
     h = 0.32 * len(t) + 0.8 if style == "report" else 6.8
-    fig, ax = plt.subplots(figsize=(s["w"] * (0.8 if style == "report" else 1), h))
+    fig, ax = plt.subplots(figsize=(s["w"], h))
     for p, (_, r) in zip(pos, t.iterrows()):
         c = FAM_COLOR[family(r.model)]
         ax.plot([r.ci_lo, r.ci_hi], [p, p], color=c, lw=s["lw"], solid_capstyle="round")
@@ -113,7 +135,7 @@ def fig_auroc_race(t, s, out, style, n_by_race):
     t = t.sort_values("ens_test_auc")
     pos = np.arange(len(t)) * 1.0
     h = 0.42 * len(t) + 0.8 if style == "report" else 6.8
-    fig, ax = plt.subplots(figsize=(s["w"] * (0.85 if style == "report" else 1), h))
+    fig, ax = plt.subplots(figsize=(s["w"], h))
     off = {"asian": 0.25, "black": 0.0, "white": -0.25}
     for race, c in RACE_COLOR.items():
         y = pos + off[race]
@@ -122,10 +144,12 @@ def fig_auroc_race(t, s, out, style, n_by_race):
         ax.plot(a, y, "o", color=c, ms=s["ms"] * 0.9, mec="white", mew=0.8,
                 label=f"{race.capitalize()} (n={n_by_race[race]})")
     ax.set_yticks(pos, [NAME[m] for m in t.model])
-    ax.set(xlabel="Test AUROC within group, seed ensemble (95% bootstrap CI)", xlim=(0.7, 0.95))
+    ax.set(xlabel="Test AUROC within group (95% CI)", xlim=(0.7, 0.95))
     ax.grid(axis="y", visible=False)
-    ax.legend(loc="lower right", fontsize=s["font"] * 0.9)
-    ax.set_title("AUROC by race: Black patients lowest for every model", loc="left")
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3, fontsize=s["font"] * 0.9,
+              borderaxespad=0.2, handletextpad=0.1, columnspacing=0.6)
+    ax.set_title("AUROC by race: Black patients lowest for every model", loc="left",
+                 pad=s["font"] * 2.6)
     save(fig, out, "auroc_by_race", s)
 
 
@@ -237,7 +261,7 @@ def fig_fairness(s, out, style):
     t = val_threshold(BEST)
     e["pred"] = (e.prob >= t).astype(int)
     e["severity"] = pd.cut(e.md, [-np.inf, -12, -6, np.inf], labels=["severe", "moderate", "mild"])
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(s["w"], s["w"] * (0.42 if style == "report" else 0.38)))
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(s["w"], s["w"] * (0.5 if style == "report" else 0.38)))
     w = 0.26
     for k, race in enumerate(RACES):
         x = e[e.race == race]
@@ -253,17 +277,18 @@ def fig_fairness(s, out, style):
             p = x[(x.label == 1) & (x.severity == sev)]
             y = pd.concat([h, p])
             auc = roc_auc_score(y.label, y.prob)
-            xj = j + (k - 1) * 0.25
+            xj = j + (k - 1) * 0.3
             a2.plot(xj, auc, "o", color=RACE_COLOR[race], ms=s["ms"], mec="white", mew=0.8)
-            a2.text(xj, auc - 0.012, f"{auc:.2f}", ha="center", va="top", fontsize=s["font"] * 0.75)
-    a1.set_xticks([0, 1], ["Glaucoma caught\n(TPR)", "Healthy eyes flagged\n(FPR)"])
+            a2.text(xj, auc - 0.012, f"{auc:.2f}", ha="center", va="top", fontsize=s["font"] * 0.7)
+    a1.set_xticks([0, 1], ["Glaucoma\ncaught (TPR)", "Healthy eyes\nflagged (FPR)"])
     a1.set(ylim=(0, 1), ylabel="Rate at val threshold")
     a1.grid(axis="x", visible=False)
     a1.legend(loc="upper right", fontsize=s["font"] * 0.9)
-    a1.set_title(f"Error types (threshold {t:.2f} from val)", loc="left")
-    a2.set_xticks(range(3), [f"{v}\n(MD {r})" for v, r in zip(["Mild", "Moderate", "Severe"],
-                                                              ["> -6", "-6 to -12", "< -12"])])
-    a2.set(ylim=(0.68, 1.0), xlim=(-0.45, 2.45), ylabel="AUROC: healthy vs this severity")
+    a1.set_title(f"Error rates (val threshold {t:.2f})", loc="left")
+    a2.set_xticks(range(3), [f"{v}\n{r}" for v, r in zip(["Mild", "Moderate", "Severe"],
+                                                        ["> -6", "-6 to -12", "< -12"])])
+    a2.set(ylim=(0.68, 1.0), xlim=(-0.5, 2.5), xlabel="Glaucoma severity (MD, dB)",
+           ylabel="AUROC vs all healthy")
     a2.grid(axis="x", visible=False)
     a2.set_title("Matched severity: gap is in early disease", loc="left")
     fig.suptitle(f"Fairness of the best model ({NAME[BEST]}, test, 300 per race)",
