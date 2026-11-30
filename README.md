@@ -437,7 +437,6 @@ Takeaways:
 - **Disagreement between modalities was a weak uncertainty signal.** We expected the 3D, RNFLT and tabular models to disagree when the model is wrong; they do, but less reliably than plain entropy.
 - **Calibration gets worse with averaging.** The 3D CNN alone has the best ECE (0.028); averaging pulls probabilities towards the middle (3-way 0.050, 3D + tab 0.070).
 - **The test set is easier than expected.** Repeated cross-validation on train + val shows the official test split is outside the expected noise band for both logistic regression and gradient boosting, so absolute test AUROCs are likely a few points optimistic. Comparisons between models are unaffected.
-- **A bug in `split_check.py`.** The first version used the whole pool size instead of the fold size for the noise band, which made the band about 2.2 times too wide and the test split look borderline. After the fix the test split is clearly outside the band.
 
 ## Repository layout
 
