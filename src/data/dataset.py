@@ -1,8 +1,11 @@
-import json, os
+import hashlib
+import json
+import os
 import numpy as np
 import pandas as pd
 import torch
 from torch.utils.data import Dataset
+from src.data.splitting import create_random_split
 
 ROOT = os.path.join(os.path.dirname(__file__), "../../data/processed")
 CLIP = 400.0
@@ -10,54 +13,104 @@ CUP, RIM = -2, -1
 TAB_FEATURES = ["vcdr", "cdr_area", "hcdr", "rim_px", "rnfl_mean", "rnfl_p10",
                 "ring_mean", "ring_sup", "ring_inf", "ring_horiz", "si_asym", "age"]
 
-def _rnflt_stats(root):
-    p = f"{root}/rnflt_stats.json"
+def _split_fingerprint(meta):
+    train_names = sorted(meta.loc[meta["split"] == "train", "filename"].astype(str))
+    return hashlib.sha256("\n".join(train_names).encode()).hexdigest()
+
+
+def _rnflt_stats(root, meta, cache_suffix=None):
+    suffix = f"_{cache_suffix}" if cache_suffix else ""
+    p = f"{root}/rnflt_stats{suffix}.json"
+    fingerprint = _split_fingerprint(meta)
     if os.path.exists(p):
-        return json.load(open(p))
-    meta = pd.read_csv(f"{root}/meta.csv")
-    r = np.load(f"{root}/rnflt.npy", mmap_mode="r")
+        with open(p) as stats_file:
+            cached = json.load(stats_file)
+        if cached.get("split_fingerprint") == fingerprint:
+            return cached
+    image_path = f"{root}/rnflt.npy"
+    if not os.path.isfile(image_path):
+        image_path = f"{root}/rnflt_raw.npy"
+    if not os.path.isfile(image_path):
+        raise FileNotFoundError(
+            f"RNFLT maps not found at {root}/rnflt.npy or {root}/rnflt_raw.npy."
+        )
+    r = np.load(image_path, mmap_mode="r")
     vals = []
-    for i in np.where(meta["split"] == "train")[0]:
-        m = np.array(r[i])
+    for i in np.where(meta["split"].to_numpy() == "train")[0]:
+        m = np.asarray(r[i])
         vals.append(np.clip(m[m > 0], 0, CLIP))
-    vals = np.concatenate(vals)
-    s = {"mean": float(vals.mean()), "std": float(vals.std()), "clip": CLIP}
-    json.dump(s, open(p, "w"))
+    if not vals:
+        raise ValueError("The training split contains no valid RNFLT pixels.")
+    values = np.concatenate(vals)
+    s = {
+        "mean": float(values.mean()),
+        "std": float(values.std()),
+        "clip": CLIP,
+        "split_fingerprint": fingerprint,
+    }
+    with open(p, "w") as stats_file:
+        json.dump(s, stats_file)
     return s
 
 
-def _tab_stats(meta, root):
-    p = f"{root}/tab_stats.json"
+def _tab_stats(meta, root, cache_suffix=None):
+    suffix = f"_{cache_suffix}" if cache_suffix else ""
+    p = f"{root}/tab_stats{suffix}.json"
+    fingerprint = _split_fingerprint(meta)
     if os.path.exists(p):
-        return json.load(open(p))
+        with open(p) as stats_file:
+            cached = json.load(stats_file)
+        if cached.get("split_fingerprint") == fingerprint:
+            return cached
     tr = meta[meta["split"] == "train"][TAB_FEATURES].astype(float)
     med = tr.median()
     filled = tr.fillna(med)
     s = {"median": med.tolist(), "mean": filled.mean().tolist(),
-         "std": (filled.std() + 1e-8).tolist()}
-    json.dump(s, open(p, "w"))
+         "std": (filled.std() + 1e-8).tolist(),
+         "split_fingerprint": fingerprint}
+    with open(p, "w") as stats_file:
+        json.dump(s, stats_file)
     return s
 
 
 class GFDataset(Dataset):
-    def __init__(self, split, root=ROOT, modalities=("rnflt",), mask_channels="none", transform=None):
+    def __init__(
+        self,
+        split,
+        root=ROOT,
+        modalities=("rnflt",),
+        mask_channels="none",
+        transform=None,
+        split_seed=None,
+    ):
         self.modalities, self.mask_channels, self.transform = modalities, mask_channels, transform
         meta = pd.read_csv(f"{root}/meta.csv")
         for name in ["structural_features", "rnflt_features", "quality"]:
             meta = meta.merge(pd.read_csv(f"{root}/{name}.csv"), on="filename", how="left")
         assert len(meta) == 3300
+        if split_seed is not None:
+            random_assignments = create_random_split(meta, split_seed)
+            meta["split"] = random_assignments["split"].to_numpy()
         self.meta = meta
         self.idx = np.where(meta["split"] == split)[0]
+        cache_suffix = f"random_seed_{split_seed}" if split_seed is not None else None
 
         if "rnflt" in modalities:
-            self.rnflt = np.load(f"{root}/rnflt.npy", mmap_mode="r")
-            self.rs = _rnflt_stats(root)
+            rnflt_path = f"{root}/rnflt.npy"
+            if not os.path.isfile(rnflt_path):
+                rnflt_path = f"{root}/rnflt_raw.npy"
+            if not os.path.isfile(rnflt_path):
+                raise FileNotFoundError(
+                    f"RNFLT maps not found at {root}/rnflt.npy or {root}/rnflt_raw.npy."
+                )
+            self.rnflt = np.load(rnflt_path, mmap_mode="r")
+            self.rs = _rnflt_stats(root, meta, cache_suffix)
         if "oct" in modalities:
             self.oct = np.load(f"{root}/oct_slices.npy", mmap_mode="r")
         if "enface" in modalities:
             self.enface = np.load(f"{root}/oct_enface.npy", mmap_mode="r")
         if "tab" in modalities:
-            ts = _tab_stats(meta, root)
+            ts = _tab_stats(meta, root, cache_suffix)
             v = meta[TAB_FEATURES].astype(float).values
             v = np.where(np.isnan(v), np.array(ts["median"]), v)
             self.tab_matrix = ((v - np.array(ts["mean"])) / np.array(ts["std"])).astype(np.float32)

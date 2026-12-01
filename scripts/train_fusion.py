@@ -80,6 +80,10 @@ def main():
     ap.add_argument("--branches", nargs="+", required=True, choices=["rnflt", "oct", "tab"])
     ap.add_argument("--fusion", required=True, choices=["single", "concat", "gmu", "xattn"])
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--split-seed", type=int, default=None,
+                    help="stratified random split seed; omit to use the predefined split")
+    ap.add_argument("--no-save-checkpoint", action="store_true",
+                    help="write predictions without persisting model weights")
     ap.add_argument("--epochs", type=int, default=15)
     ap.add_argument("--early_stop", action="store_true",
                     help="keep the best-val-AUROC epoch and stop after --patience bad epochs; "
@@ -113,10 +117,12 @@ def main():
 
     mods = tuple(args.branches)
     g = torch.Generator().manual_seed(args.seed)
-    train_ds = GFDataset("train", modalities=mods)
+    train_ds = GFDataset("train", modalities=mods, split_seed=args.split_seed)
     train_dl = DataLoader(train_ds, batch_size=args.batch, shuffle=True, generator=g, num_workers=0)
-    val_dl = DataLoader(GFDataset("val", modalities=mods), batch_size=64, num_workers=0)
-    test_dl = DataLoader(GFDataset("test", modalities=mods), batch_size=64, num_workers=0)
+    val_ds = GFDataset("val", modalities=mods, split_seed=args.split_seed)
+    test_ds = GFDataset("test", modalities=mods, split_seed=args.split_seed)
+    val_dl = DataLoader(val_ds, batch_size=64, num_workers=0)
+    test_dl = DataLoader(test_ds, batch_size=64, num_workers=0)
 
     model = FusionModel(args.branches, args.fusion, p_drop=args.p_drop).to(dev)
     loo = args.p_drop > 0
@@ -154,15 +160,30 @@ def main():
 
     assert best_state is not None
     model.load_state_dict(best_state)
-    os.makedirs(f"{args.out}/preds", exist_ok=True)
-    os.makedirs(f"{args.out}/checkpoints", exist_ok=True)
+    out_dir = args.out
+    if args.split_seed is not None:
+        out_dir = os.path.join(out_dir, f"split_seed_{args.split_seed}")
+        os.makedirs(out_dir, exist_ok=True)
+        manifest_path = f"{out_dir}/split_manifest.csv"
+        manifest = train_ds.meta[["filename", "label", "race", "split"]].copy()
+        manifest["split_seed"] = args.split_seed
+        if os.path.exists(manifest_path):
+            existing = pd.read_csv(manifest_path)
+            if not existing.equals(manifest.reset_index(drop=True)):
+                raise ValueError(f"Existing split manifest does not match {manifest_path}.")
+        else:
+            manifest.to_csv(manifest_path, index=False)
+    os.makedirs(f"{out_dir}/preds", exist_ok=True)
+    if not args.no_save_checkpoint:
+        os.makedirs(f"{out_dir}/checkpoints", exist_ok=True)
     for split, dl in [("val", val_dl), ("test", test_dl)]:
         predict(model, dl, args.branches, dev, gate_prefix, leave_one_out=loo).to_csv(
-            f"{args.out}/preds/{name}_seed{args.seed}_{split}.csv", index=False)
-    torch.save(best_state, f"{args.out}/checkpoints/{name}_seed{args.seed}.pt")
+            f"{out_dir}/preds/{name}_seed{args.seed}_{split}.csv", index=False)
+    if not args.no_save_checkpoint:
+        torch.save(best_state, f"{out_dir}/checkpoints/{name}_seed{args.seed}.pt")
     kept = "best" if args.early_stop else "last"
     print(f"kept {kept} epoch {best_epoch} (val AUROC {best_auc:.4f})"
-          f"  -> {args.out}/preds/{name}_seed{args.seed}_*.csv")
+          f"  -> {out_dir}/preds/{name}_seed{args.seed}_*.csv")
 
 
 if __name__ == "__main__":

@@ -127,6 +127,55 @@ PYTHONPATH=. python scripts/summarize.py --ref cnn3d          --out results/summ
 
 Check: `cnn3d` should get ensemble test AUROC 0.853, matching the `cnn` branch.
 
+### Repeated random-split evaluation
+
+To compare late fusion of the RNFLT 2D CNN and tabular model with the
+end-to-end GMU fusion model across fresh partitions, run:
+
+```bash
+python -m scripts.evaluate_random_splits
+```
+
+The sweep creates five reproducible splits (seeds 42–46), stratified by race and
+glaucoma label, with 2,100/300/900 train/validation/test patients per split.
+For every split and model seed (0–4), it trains the RNFLT CNN, tabular model,
+and `gmu_rnflt+tab` model; `late_rnflt+tab` averages the predictions from the
+first two. Validation and test predictions use the same fixed patient partition
+for each split seed. Preprocessing statistics are fit using that split's
+training data only, and the split manifest is saved.
+
+Outputs are written under `results/random_split_sweep_2d/`:
+
+- `random_split_fusion_metrics.csv`: AUROC, stratified 95% bootstrap CI, ECE,
+  and sample counts by model, split seed, model seed, validation/test, and race.
+- `random_split_fusion_val_test_gaps.csv`: per-run test-minus-validation AUROC
+  and a patient-bootstrap interval and p-value for that gap; p-values are
+  Holm-adjusted within each model/race across runs.
+- `random_split_fusion_split_summary.csv`: metrics averaged across model seeds
+  for each split.
+- `random_split_fusion_race_gaps.csv`: descriptive validation/test AUROC range
+  between the highest- and lowest-performing race for each split.
+- `random_split_fusion_summary.csv`: validation/test AUROC and test-minus-val
+  gap means, with between-split standard deviations.
+- `figures/`: five presentation figures saved as PNG and PDF, including AUROC
+  and calibration by race, race AUROC profiles/ranges, and validation–test
+  AUROC gaps.
+
+The validation–test bootstrap resamples the two cohorts independently; its
+two-sided p-value uses the null-centered bootstrap gap distribution and is
+exploratory. The Holm correction controls multiple comparisons within each
+model/race group. Random splits reuse some patients across different split
+seeds, so split/model-seed runs are not independent replications. Race AUROC
+ranges are descriptive and are not themselves a test of statistical
+significance. Interpret these summaries alongside sample counts and confidence
+intervals; do not treat them as clinical or causal conclusions.
+
+Pass `--split-seeds` or `--model-seeds` to change the repeated seeds, and
+`--epochs` to change training duration. The runner prepares missing CSV feature
+tables from `data_summary.csv` and the existing row-aligned RNFLT maps. The
+seed-42 split is checked against the existing `random_split.csv` manifest.
+For a Colab GPU workflow, see [evaluation/random_split_fusion_colab.ipynb](./evaluation/random_split_fusion_colab.ipynb).
+
 ### Gate analysis and input ablation (steps 15–16)
 
 `analyze_gates.py` reads the GMU prediction files: gate weights by label, race, severity and scan quality (also within each label, since the gate tracks the label), per-seed correlations, and which uncertainty signal flags wrong predictions.
