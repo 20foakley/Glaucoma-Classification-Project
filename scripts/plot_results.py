@@ -262,11 +262,7 @@ def fig_gate_reliance(s, out, style):
     if style == "slides":
         callout(axes[0, 0], s, (0.15, 0.88), "Gate favours Tab,\nbut the model\nrelies on RNFLT",
                 (0.42, 0.33), va="center")
-        headline(fig, s, f"For healthy eyes, the gate doesn't track what the model uses\n"
-                         f"(ρ {rho_of[0, 0]:+.2f}; modality dropout raises it to {rho_of[1, 0]:+.2f})",
-                 "Each dot = one test eye (mean of 5 seeds). x = GMU gate weight on the RNFLT map; "
-                 "y = share of the prediction change\ncaused by replacing RNFLT with its training mean. "
-                 "ρ = Spearman correlation per seed,\nmean ± SD. Dashed = gate equals reliance.")
+        fig.tight_layout()   # no heading or footnote on this slide figure
     else:
         fig.suptitle("Gate vs measured reliance (share of logit change when RNFLT is ablated)",
                      x=0.02, ha="left", fontsize=s["font"] * 1.1)
@@ -408,10 +404,7 @@ def fig_fairness(s, out, style):
         others = [mild_of[r] for r in RACES if r != "black"]
         callout(a2, s, (0, mild_of["black"]), f"Mild disease: gap of\n{min(others) - mild_of['black']:.2f} or more",
                 (0.35, 0.72), va="center")
-        headline(fig, s, f"Same catch rate for all races, but healthy Black eyes get {ratio:.1f}× "
-                         "the false alarms;\nthe AUROC gap is in early disease",
-                 f"Best model ({NAME[BEST]}), test set, 300 eyes per race. Threshold {t:.2f} chosen on "
-                 "validation. Right: AUROC of each severity group vs all healthy eyes of that race.")
+        fig.tight_layout()   # no heading or footnote on this slide figure
     else:
         fig.suptitle(f"Fairness of the best model ({NAME[BEST]}, test, 300 per race)",
                      x=0.02, ha="left", fontsize=s["font"] * 1.1)
