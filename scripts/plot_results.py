@@ -101,10 +101,12 @@ def save(fig, out, name, s):
     plt.close(fig)
 
 
-def headline(fig, s, takeaway, note):
+def headline(fig, s, takeaway: str | None, note):
     """Slides only: bold takeaway on top, muted 'what is plotted' note under everything.
     In the deck style the takeaway becomes the slide title instead (see save)."""
-    if s.get("deck"):
+    if not takeaway:
+        pass
+    elif s.get("deck"):
         fig._takeaway = " ".join(takeaway.split())
     else:
         fig.suptitle(takeaway, x=0.01, ha="left", fontweight="bold", fontsize=s["font"] * 1.3)
@@ -182,8 +184,7 @@ def fig_auroc_ci(t, s, out, style):
                 f"vs late RNFLT + Tab  {vslate.diff_vs_ref:+.3f}  (p = {vslate.p_vs_ref:.3f})",
                 va="center", fontsize=s["font"] * 0.85, color=INK, linespacing=1.5,
                 bbox=dict(fc="white", ec=GRID, boxstyle="round,pad=0.5"))
-        headline(fig, s, f"Combining all three inputs is best ({best.ens_test_auc:.3f}): "
-                         "a small but significant gain",
+        headline(fig, s, None,
                  "Test set, 900 eyes. Dot = AUROC, bar = 95% bootstrap CI. Paired "
                  "bootstrap tests compare two models on the same eyes,\nso they detect differences "
                  "that overlapping CIs hide. OCT = 3D OCT volume, RNFLT = nerve-fibre thickness map, "

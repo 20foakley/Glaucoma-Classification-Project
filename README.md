@@ -74,6 +74,7 @@ Run from the repo root. Scripts that import `src` need `PYTHONPATH=.` (or use `p
 | 16. Input ablation | `PYTHONPATH=. python scripts/ablate_inputs.py --model gmu_rnflt+tab --split val` | Reliance on each input vs the gates (`results/ablate_*.txt`) |
 | 17. Fairness | `PYTHONPATH=. python scripts/fairness.py` | Per-race AUROC, calibration, error rates at a val threshold, severity-matched AUROC, per-race paired tests (`results/fairness_*.txt`) |
 | 18. Uncertainty | `PYTHONPATH=. python scripts/uncertainty.py` | Which signal flags wrong predictions, accuracy when abstaining, who gets deferred (`results/uncertainty_*.txt`) |
+| 18b. Teammates' results | `git fetch && python scripts/import_team.py` | `results/team_results.csv` and `results/preds/team_*.csv`: Freddy's and Veda's models from the `mlp-cnn-fusion` and `cnn` branches, in our format (test eyes and labels checked against ours) |
 | 19. Figures | `PYTHONPATH=. python scripts/plot_results.py` | Report (PDF + PNG) and slide (PNG) versions of every figure in `results/figs/{report,slides}/` |
 
 Steps 5–7 must run before `GFDataset` can be used.
@@ -161,7 +162,9 @@ PYTHONPATH=. python scripts/uncertainty.py | tee results/uncertainty_late_oct3d+
 
 ### Figures (step 19)
 
-`plot_results.py` draws every figure twice, in `results/figs/report/` (5.5 in wide to match the NeurIPS text width, PDF + PNG, for the LaTeX report) and `results/figs/slides/` (larger fonts, PNG, for the deck). `--style report` or `--style slides` draws only one set. It reads `results/summary_ref_cnn3d.csv`, the test prediction files, and the per-patient `results/ablate_*_test.csv` tables, so run steps 12 and 16 (on test) first.
+`plot_results.py` draws every figure twice, in `results/figs/report/` (5.5 in wide to match the NeurIPS text width, PDF + PNG, for the LaTeX report) and `results/figs/slides/` (larger fonts, PNG, for the deck). `--style report` or `--style slides` draws only one set. It reads `results/summary_ref_cnn3d.csv`, `results/team_results.csv`, the test prediction files, and the per-patient `results/ablate_*_test.csv` tables, so run steps 12, 16 (on test) and 18b first.
+
+Where one of our models duplicates a teammate's, the figures show the teammate's version (`REPLACED_BY_TEAM` in `plot_results.py`): Freddy's Tab MLP instead of `single_tab`, Veda's RNFLT CNN instead of `single_rnflt`, and Freddy's frozen-encoder concat instead of `concat_rnflt+tab`. Freddy's Tab MLP / XGBoost (with and without age) are also added.
 
 | File | Shows |
 |---|---|
@@ -223,15 +226,16 @@ Val AUROC is noisy (±≈0.05).
 
 ## Results (test, n = 900)
 
-From `results/summary_ref_*.csv`. Deep models: 5 seeds each. "Ensemble" averages the 5 seeds' probabilities; CIs are 95% percentile bootstrap (2000 resamples).
+From `results/summary_ref_*.csv` and `results/team_results.csv`. Deep models: 5 seeds each, except the single fits marked †. "Ensemble" averages the 5 seeds' probabilities; CIs are 95% percentile bootstrap (2000 resamples).
 
 | Model | Ensemble AUROC [95% CI] | ECE | Test AUROC, seed mean ± SD | Val AUROC, seed mean |
 |---|---|---|---|---|
 | Logistic regression (12 features) | 0.821 [0.794, 0.848] | 0.063 | – | 0.781 |
 | Logistic regression (no age) | 0.808 [0.779, 0.836] | 0.070 | – | 0.784 |
-| `single_rnflt` (ResNet-18 on RNFLT) | 0.842 [0.815, 0.867] | 0.069 | 0.835 ± 0.005 | 0.826 |
-| `single_tab` (MLP on 12 features) | 0.844 [0.818, 0.868] | 0.074 | 0.842 ± 0.003 | 0.808 |
-| `concat_rnflt+tab` (concatenation, end to end) | 0.855 [0.830, 0.879] | 0.058 | 0.850 ± 0.001 | 0.835 |
+| RNFLT CNN (ResNet-18, Veda, `cnn` branch) | 0.846 [0.820, 0.872] | 0.072 | 0.840 | 0.832 (ensemble) |
+| Tab MLP † (9 RNFLT features + age, Freddy) | 0.849 [0.824, 0.873] | 0.035 | – | 0.826 |
+| Tab XGBoost † (9 RNFLT features + age, Freddy) | 0.847 [0.820, 0.870] | 0.051 | – | 0.842 |
+| Concat † (frozen RNFLT CNN + tab MLP embeddings, Freddy) | 0.846 [0.820, 0.870] | 0.031 | – | 0.825 |
 | `gmu_rnflt+tab` (GMU, end to end) | 0.860 [0.836, 0.885] | 0.032 | 0.851 ± 0.003 | 0.837 |
 | `gmu_rnflt+tab_pd15` (GMU + modality dropout 0.15) | 0.859 [0.835, 0.884] | 0.039 | 0.853 ± 0.005 | 0.842 |
 | `late_rnflt+tab` (average of the 2D RNFLT and tabular models) | 0.864 [0.840, 0.887] | 0.042 | 0.861 ± 0.002 | 0.843 |
@@ -240,23 +244,30 @@ From `results/summary_ref_*.csv`. Deep models: 5 seeds each. "Ensemble" averages
 | `late_oct3d+tab` (3D + tabular) | 0.867 [0.844, 0.889] | 0.070 | 0.865 ± 0.003 | 0.857 |
 | **`late_oct3d+rnflt+tab`** (3D + 2D + tabular) | **0.872 [0.848, 0.894]** | 0.050 | **0.869 ± 0.003** | **0.866** |
 
-Paired bootstrap tests (same 900 patients):
+† Single fit with early stopping on validation loss (our models keep the last epoch). Freddy's tab models use 10 features: ours minus `vcdr` and `cdr_area`. Per-seed test AUROCs of Veda's RNFLT CNN were not reported, so it has only a seed mean.
+
+The late-fusion and GMU models are built from **our own** 5-seed `single_rnflt` (0.842 [0.815, 0.867], ECE 0.069) and `single_tab` (MLP on 12 features, 0.844 [0.818, 0.868], ECE 0.074), trained with the shared recipe. Our end-to-end `concat_rnflt+tab` (0.855 [0.830, 0.879]) appears only in the ablation table below. All three are still built by the pipeline; the table and figures show the teammates' versions instead.
+
+Paired bootstrap tests (same 900 patients). Tab MLP and concat are Freddy's models. Veda's per-eye RNFLT CNN predictions were not committed, so rows with `single_rnflt` use our RNFLT CNN:
 
 | Comparison | AUROC difference [95% CI] | p |
 |---|---|---|
-| late fusion − `single_tab` | +0.020 [+0.004, +0.036] | 0.016 |
+| late fusion − Tab MLP | +0.015 [−0.003, +0.031] | 0.10 |
 | late fusion − `single_rnflt` | +0.022 [+0.013, +0.032] | < 0.001 |
-| GMU − `single_tab` | +0.016 [−0.003, +0.035] | 0.093 |
+| GMU − Tab MLP | +0.011 [−0.007, +0.029] | 0.24 |
 | GMU − `single_rnflt` | +0.018 [+0.005, +0.032] | 0.002 |
-| concat − `single_tab` | +0.011 [−0.008, +0.031] | 0.29 |
-| concat − `single_rnflt` | +0.013 [+0.002, +0.025] | 0.024 |
-| GMU − concat | +0.005 [−0.003, +0.013] | 0.22 |
+| concat − Tab MLP | −0.003 [−0.010, +0.003] | 0.36 |
+| concat − `single_rnflt` | +0.004 [−0.018, +0.029] | 0.72 |
+| GMU − concat | +0.014 [−0.004, +0.032] | 0.13 |
 | GMU − late fusion | −0.004 [−0.014, +0.006] | 0.45 |
-| concat − late fusion | −0.009 [−0.018, 0.000] | 0.061 |
+| concat − late fusion | −0.018 [−0.035, −0.001] | 0.035 |
+| Tab MLP − Tab XGBoost | +0.002 [−0.008, +0.013] | 0.72 |
+| Tab MLP − logistic regression (12 features) | +0.028 [+0.012, +0.046] | < 0.001 |
 | 3D + 2D + tab − late fusion (2D + tab) | +0.008 [+0.002, +0.014] | 0.011 |
 | 3D + tab − late fusion (2D + tab) | +0.003 [−0.011, +0.017] | 0.67 |
 | 3D + 2D − late fusion (2D + tab) | 0.000 [−0.009, +0.008] | 0.98 |
 | 3D + 2D + tab − `cnn3d` | +0.019 [+0.007, +0.031] | 0.003 |
+| 3D + 2D + tab − Tab MLP | +0.023 [+0.005, +0.040] | 0.009 |
 | 3D + tab − `cnn3d` | +0.014 [+0.004, +0.023] | 0.006 |
 | 3D + 2D − `cnn3d` | +0.011 [−0.002, +0.023] | 0.099 |
 | `cnn3d` − late fusion (2D + tab) | −0.011 [−0.029, +0.006] | 0.21 |
@@ -290,7 +301,7 @@ GMU gate weights (test, 5 seeds pooled):
 
 From `results/ablate_*_{val,test}.txt` and `results/gates_*_{val,test}.txt`. "Without X": input X replaced by its training-set mean. AUROCs here are per-seed means. Every val finding repeats on test.
 
-| | GMU (val / test) | GMU + modality dropout (val / test) | Concat (val / test) |
+| | GMU (val / test) | GMU + modality dropout (val / test) | Concat, ours, end to end (val / test) |
 |---|---|---|---|
 | AUROC, full model | 0.837 / 0.851 | 0.842 / 0.853 | 0.835 / 0.850 |
 | without RNFLT | **0.717 / 0.746** | 0.796 / 0.824 | 0.800 / 0.827 |
@@ -406,8 +417,8 @@ Takeaways:
 | Tried | Result | Kept? |
 |---|---|---|
 | Late fusion (average the probabilities) | Best at every step: 2D + tab 0.864, then 3D + 2D + tab 0.872 | ✓ final model |
-| Concat fusion (learned, end to end) | 0.855, below late fusion (p = 0.061) | ✗ |
-| GMU fusion (learned gate, end to end) | 0.860, not better than concat (p = 0.22) or late fusion (p = 0.45) | ✗ for accuracy; used for the gate analysis |
+| Concat fusion (frozen RNFLT CNN + tab MLP, Freddy) | 0.846, below late fusion (p = 0.035) and no better than the Tab MLP alone (p = 0.36) | ✗ |
+| GMU fusion (learned gate, end to end) | 0.860, not better than concat (p = 0.13) or late fusion (p = 0.45) | ✗ for accuracy; used for the gate analysis |
 | GMU + modality dropout | Same accuracy (0.859), much more robust when RNFLT is missing, gates closer to actual reliance | analysis only |
 | 3D OCT CNN in place of the 2D RNFLT CNN | 3D + tab ≈ 2D + tab (p = 0.67) | ✓ both are inputs to the final model |
 | 2D + 3D concat fusion (`cnn` branch) | Worse than the 3D CNN alone | ✗ |
@@ -418,11 +429,11 @@ Takeaways:
 
 ## What worked
 
-- **Simple averaging.** Training each model on its own and averaging the probabilities beat every learned fusion head. With 2100 training patients the learned heads have no advantage, and each separately trained model gets the full recipe.
+- **Simple averaging.** Training each model on its own and averaging the probabilities beat every learned fusion head. With 2D inputs only, though, no fusion model is significantly better than the Tab MLP alone (late fusion +0.015, p = 0.10); the 3D CNN is what makes fusion beat it (+0.023, p = 0.009). With 2100 training patients the learned heads have no advantage, and each separately trained model gets the full recipe.
 - **Adding the 3D CNN.** It is about as good as the 2D RNFLT CNN on its own, and adding it to 2D + tab gives a small but significant gain (+0.008, p = 0.011). Adding the tabular features to the 3D CNN helps clearly (+0.014, p = 0.006).
 - **Modality dropout.** It does not change accuracy, but the model loses much less when RNFLT is removed (AUROC 0.824 vs 0.746 without RNFLT, test) and its gates move the right way when an input is removed.
 - **Entropy as an uncertainty signal.** It is the simplest signal and the best one. Deferring the 20% least certain patients cuts errors by about a fifth.
-- **Fixed rules.** The same recipe for every model, 5 seeds, the last epoch kept, and every choice made on val, so the test comparisons are fair and paired on the same patients.
+- **Fixed rules.** The same recipe for every model we trained, 5 seeds, the last epoch kept, and every choice made on val, so the test comparisons are fair and paired on the same patients.
 
 ## What went wrong or did not work
 
