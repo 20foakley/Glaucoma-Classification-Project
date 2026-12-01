@@ -161,7 +161,7 @@ PYTHONPATH=. python scripts/uncertainty.py | tee results/uncertainty_late_oct3d+
 
 ### Figures (step 19)
 
-`plot_results.py` draws every figure twice, in `results/figs/report/` (6.5 in wide, PDF + PNG, for the LaTeX report) and `results/figs/slides/` (larger fonts, PNG, for the deck). `--style report` or `--style slides` draws only one set. It reads `results/summary_ref_cnn3d.csv`, the test prediction files, and the per-patient `results/ablate_*_test.csv` tables, so run steps 12 and 16 (on test) first.
+`plot_results.py` draws every figure twice, in `results/figs/report/` (5.5 in wide to match the NeurIPS text width, PDF + PNG, for the LaTeX report) and `results/figs/slides/` (larger fonts, PNG, for the deck). `--style report` or `--style slides` draws only one set. It reads `results/summary_ref_cnn3d.csv`, the test prediction files, and the per-patient `results/ablate_*_test.csv` tables, so run steps 12 and 16 (on test) first.
 
 | File | Shows |
 |---|---|
