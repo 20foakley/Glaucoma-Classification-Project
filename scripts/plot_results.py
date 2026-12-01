@@ -8,6 +8,11 @@ from sklearn.metrics import roc_auc_score, roc_curve
 from src.eval.metrics import ece
 
 SUMMARY = "results/summary_ref_cnn3d.csv"
+TEAM = "results/team_results.csv"   # teammates' results on the same 900 test eyes (scripts/import_team.py)
+# our models that duplicate a teammate's: every figure shows the teammate's version instead
+REPLACED_BY_TEAM = {"single_tab": "team_tab_mlp", "single_rnflt": "team_rnflt_cnn",
+                    "concat_rnflt+tab": "team_concat"}
+TEAM_FAMILY: dict[str, str] = {}    # filled from TEAM in main()
 
 NAME = {
     "late_oct3d+rnflt+tab": "Late fusion: OCT + RNFLT + Tab",
@@ -38,7 +43,18 @@ STYLE = {
 
 
 def family(model):
-    return FAMILY[model.split("_")[0]]
+    return TEAM_FAMILY.get(model) or FAMILY[model.split("_")[0]]
+
+
+def swap(models):
+    """Replace our models that duplicate a teammate's with the teammate's version."""
+    return [REPLACED_BY_TEAM.get(m, m) for m in models]
+
+
+def with_team(t):
+    """Our summary table without the duplicated models, plus every teammate model."""
+    team = pd.read_csv(TEAM).drop(columns=["name", "family", "owner", "source"])
+    return pd.concat([t[~t.model.isin(REPLACED_BY_TEAM)], team], ignore_index=True)
 
 
 def setup(style):
@@ -134,20 +150,21 @@ def val_threshold(model):
 
 # 1. AUROC with 95% CI, every model
 def fig_auroc_ci(t, s, out, style):
+    t = t.assign(name=[NAME[m] for m in t.model], family=[family(m) for m in t.model])
     t = t.sort_values("ens_test_auc")
     pos = np.arange(len(t), dtype=float)
-    h = 0.32 * len(t) + 0.8 if style == "report" else 6.8
+    h = 0.32 * len(t) + 0.8 if style == "report" else 7.6
     fig, ax = plt.subplots(figsize=(s["w"], h))
     for p, (_, r) in zip(pos, t.iterrows()):
-        c = FAM_COLOR[family(r.model)]
+        c = FAM_COLOR[r.family]
         ax.plot([r.ci_lo, r.ci_hi], [p, p], color=c, lw=s["lw"], solid_capstyle="round")
         ax.plot(r.ens_test_auc, p, "o", color=c, ms=s["ms"], mec="white", mew=1)
         ax.text(r.ci_hi + 0.004, p, f"{r.ens_test_auc:.3f}", va="center", color=INK,
                 fontsize=s["font"] * 0.9)
     best = t.iloc[-1]
     vline = ax.axvline(best.ci_lo, color=MUTED, lw=0.8, ls="--")
-    ax.set_yticks(pos, [NAME[m] for m in t.model])
-    ax.set(xlabel="Test AUROC, seed ensemble (95% bootstrap CI)", xlim=(0.75, 0.92))
+    ax.set_yticks(pos, list(t.name))
+    ax.set(xlabel="Test AUROC (95% bootstrap CI)", xlim=(0.75, 0.92))
     ax.grid(axis="y", visible=False)
     for fam, c in FAM_COLOR.items():
         ax.plot([], [], "o-", color=c, ms=s["ms"], lw=s["lw"], label=fam)
@@ -167,10 +184,11 @@ def fig_auroc_ci(t, s, out, style):
                 bbox=dict(fc="white", ec=GRID, boxstyle="round,pad=0.5"))
         headline(fig, s, f"Combining all three inputs is best ({best.ens_test_auc:.3f}): "
                          "a small but significant gain",
-                 "Test set, 900 eyes. Dot = AUROC of the 5-seed ensemble, bar = 95% bootstrap CI. Paired "
+                 "Test set, 900 eyes. Dot = AUROC, bar = 95% bootstrap CI. Paired "
                  "bootstrap tests compare two models on the same eyes,\nso they detect differences "
                  "that overlapping CIs hide. OCT = 3D OCT volume, RNFLT = nerve-fibre thickness map, "
-                 "Tab = 12 clinical features.")
+                 "Tab = features measured from the RNFLT map, plus age.\nTab MLP and XGBoost rows are single fits "
+                 "on 10 features (9 without age); all other models are 5-seed ensembles.")
     else:
         ax.set_title("AUROC by model (dashed: lower CI of best model)", loc="left")
     save(fig, out, "auroc_ci", s)
@@ -202,8 +220,9 @@ def fig_auroc_race(t, s, out, style, n_by_race):
                 va="center", fontsize=s["font"] * 0.85, fontweight="bold", color=INK)
         lowest = all((t.auc_black < t.auc_asian) & (t.auc_black < t.auc_white))
         headline(fig, s, "Black patients get the lowest AUROC" + (" with every model" if lowest else ""),
-                 "Test set, AUROC computed within each race group (300 eyes each), 5-seed ensembles, "
-                 "95% bootstrap CI.")
+                 "Test set, AUROC computed within each race group (300 eyes each), 95% bootstrap CI. "
+                 "Tab MLP / XGBoost and Concat are single fits;\nall other models are 5-seed ensembles. "
+                 "RNFLT CNN: only per-group AUROC was reported, so it has no CI.")
     else:
         ax.set_title("AUROC by race: Black patients lowest for every model", loc="left",
                      pad=s["font"] * 2.6)
@@ -260,8 +279,8 @@ def fig_gate_reliance(s, out, style):
 
 
 # 4. Calibration
-CALIB = ["late_oct3d+rnflt+tab", "late_rnflt+tab", "gmu_rnflt+tab_pd15",
-         "concat_rnflt+tab", "single_tab", "logreg_all12"]
+CALIB = swap(["late_oct3d+rnflt+tab", "late_rnflt+tab", "gmu_rnflt+tab_pd15",
+              "concat_rnflt+tab", "single_tab", "logreg_all12"])
 
 
 def fig_calibration(s, out, style):
@@ -294,17 +313,18 @@ def fig_calibration(s, out, style):
         lo, hi = min(eces.values()), max(eces.values())
         headline(fig, s, f"All models are reasonably calibrated (ECE {lo:.3f}–{hi:.3f}); "
                          f"{NAME[best_m].split(':')[0]} is best",
-                 "Test set, 5-seed ensembles. Dot = one of 10 equal-size bins, bar = 95% CI, "
-                 "dashed = perfect calibration. ECE = average gap between predicted and observed rate.")
+                 "Test set. Dot = one of 10 equal-size bins, bar = 95% CI, dashed = perfect calibration. "
+                 "ECE = average gap between predicted and observed rate.\nConcat and Tab MLP are single "
+                 "fits; the other models are 5-seed ensembles.")
     else:
-        fig.suptitle("Calibration on test (seed ensemble, 10 equal-count bins, 95% binomial CI)",
+        fig.suptitle("Calibration on test (10 equal-count bins, 95% binomial CI; Concat and Tab MLP are single fits)",
                      x=0.02, ha="left", fontsize=s["font"] * 1.1)
         fig.tight_layout()
     save(fig, out, "calibration", s)
 
 
 # 5. ROC curves of the headline models
-ROC = ["late_oct3d+rnflt+tab", "gmu_rnflt+tab_pd15", "cnn3d", "single_tab", "logreg_all12"]
+ROC = swap(["late_oct3d+rnflt+tab", "gmu_rnflt+tab_pd15", "cnn3d", "single_tab", "logreg_all12"])
 
 
 def fig_roc(t, s, out, style):
@@ -332,10 +352,10 @@ def fig_roc(t, s, out, style):
         callout(ax, s, (fpr, tpr), f"Chosen threshold:\ncatches {tpr:.0%} of glaucoma,\n"
                                    f"{fpr:.0%} false alarms", (0.3, 0.6), va="center")
         headline(fig, s, f"Best model catches {tpr:.0%} of glaucoma\nat {fpr:.0%} false alarms",
-                 "Test set, 5-seed ensembles. Threshold chosen on validation\n"
+                 "Test set; Tab MLP is a single fit, the rest 5-seed ensembles.\nThreshold chosen on validation "
                  "(Youden's J) for the best model. Dashed = random guessing.")
     else:
-        ax.set_title("ROC curves (test, seed ensemble)", loc="left")
+        ax.set_title("ROC curves (test; Tab MLP is a single fit, others seed ensembles)", loc="left")
     save(fig, out, "roc", s)
 
 
@@ -478,6 +498,10 @@ def main():
     t = pd.read_csv(SUMMARY)
     missing = set(NAME) - set(t.model)
     assert not missing, f"models missing from {SUMMARY}: {missing}"
+    team = pd.read_csv(TEAM)
+    NAME.update(zip(team.model, team.name))
+    TEAM_FAMILY.update(zip(team.model, team.family))
+    t = with_team(t)
     n_by_race = ensemble("late_oct3d+rnflt+tab").race.value_counts().to_dict()
     for style in (["report", "slides"] if a.style == "both" else [a.style]):
         out = f"results/figs/{style}"
