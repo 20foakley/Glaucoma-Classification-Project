@@ -1,0 +1,17 @@
+{
+ "seeds": 5,
+ "per_seed": {
+  "auroc": 0.8138126886420745,
+  "ece": 0.09306950347456668,
+  "auroc_Asian": 0.8501890989988876,
+  "auroc_Black or African American": 0.758856819468025,
+  "auroc_White or Caucasian": 0.8210193915673367
+ },
+ "ensemble": {
+  "auroc": 0.8197064989517819,
+  "ece": 0.07947151163385971,
+  "auroc_Asian": 0.8596662958843161,
+  "auroc_Black or African American": 0.763488021128089,
+  "auroc_White or Caucasian": 0.8268101761252445
+ }
+}

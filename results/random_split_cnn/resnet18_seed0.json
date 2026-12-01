@@ -1,0 +1,29 @@
+{
+ "args": {
+  "seed": 0,
+  "epochs": 15,
+  "bs": 32,
+  "lr": 0.0003,
+  "wd": 0.0001,
+  "arch": "resnet18",
+  "pretrained": false,
+  "aug": true,
+  "use_mask": false,
+  "split_col": "random_split",
+  "train_split": "random_train",
+  "eval_split": "random_val",
+  "norm_path": "data/processed/rnflt_norm_random.npy",
+  "mask_path": "data/processed/rnflt_mask_random.npy",
+  "save_last": true,
+  "final": false,
+  "out": "results/random_split_cnn"
+ },
+ "best_epoch": 14,
+ "metrics": {
+  "auroc": 0.8334894509121727,
+  "ece": 0.09519707123438517,
+  "auroc_Asian": 0.858974358974359,
+  "auroc_Black or African American": 0.7932937181663838,
+  "auroc_White or Caucasian": 0.8411364545818328
+ }
+}
