@@ -184,12 +184,7 @@ def fig_auroc_ci(t, s, out, style):
                 f"vs late RNFLT + Tab  {vslate.diff_vs_ref:+.3f}  (p = {vslate.p_vs_ref:.3f})",
                 va="center", fontsize=s["font"] * 0.85, color=INK, linespacing=1.5,
                 bbox=dict(fc="white", ec=GRID, boxstyle="round,pad=0.5"))
-        headline(fig, s, None,
-                 "Test set, 900 eyes. Dot = AUROC, bar = 95% bootstrap CI. Paired "
-                 "bootstrap tests compare two models on the same eyes,\nso they detect differences "
-                 "that overlapping CIs hide. OCT = 3D OCT volume, RNFLT = nerve-fibre thickness map, "
-                 "Tab = features measured from the RNFLT map, plus age.\nTab MLP and XGBoost rows are single fits "
-                 "on 10 features (9 without age); all other models are 5-seed ensembles.")
+        fig.tight_layout()   # no heading or footnote on this slide figure
     else:
         ax.set_title("AUROC by model (dashed: lower CI of best model)", loc="left")
     save(fig, out, "auroc_ci", s)
