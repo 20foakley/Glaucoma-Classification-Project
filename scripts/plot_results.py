@@ -476,6 +476,68 @@ def fig_risk_coverage(s, out, style):
     save(fig, out, "risk_coverage", s)
 
 
+# 8. Dataset: who is in Harvard-GF
+MD_BINS = [("Mild", -6, np.inf), ("Moderate", -12, -6), ("Severe", -np.inf, -12)]
+
+
+def fig_dataset(s, out, style):
+    m = pd.read_csv("data/processed/meta.csv")
+    races = list(RACE_COLOR)
+    fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(s["w"], s["w"] * (0.42 if style == "report" else 0.33)),
+                                     gridspec_kw=dict(width_ratios=[1, 1.3, 1]))
+
+    # glaucoma prevalence by race
+    prev = m.groupby("race").label.mean()
+    n = m.race.value_counts()
+    a1.bar(races, [prev[r] for r in races], color=[RACE_COLOR[r] for r in races], width=0.65)
+    for i, r in enumerate(races):
+        a1.text(i, prev[r] + 0.015, f"{prev[r]:.0%}", ha="center", va="bottom", fontsize=s["font"] * 0.8)
+    a1.set_xticks(range(len(races)), [r.capitalize() for r in races],
+                  fontsize=s["font"] * (0.75 if style == "report" else 1))
+    a1.set(ylim=(0, 0.8), ylabel="Share with glaucoma", xlabel=f"{n.iloc[0]:,} patients per race")
+    a1.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+    a1.set_title("Glaucoma prevalence" if style == "slides" else "Prevalence", loc="left")
+    a1.grid(axis="x", visible=False)
+
+    # age, healthy vs glaucoma
+    bins = np.arange(10, 101, 5)
+    for lab, name in [(0, "Healthy"), (1, "Glaucoma")]:
+        a = m[m.label == lab].age
+        a2.hist(a, bins=bins, color=LABEL_COLOR[lab], alpha=0.55, label=f"{name} (median {a.median():.0f})")
+    a2.set(xlabel="Age (years)", ylabel="Patients", ylim=(0, a2.get_ylim()[1] * 1.4))
+    a2.legend(loc="upper left", fontsize=s["font"] * (0.65 if style == "report" else 0.85),
+              handlelength=1 if style == "report" else 2)
+    a2.set_title("Age", loc="left")
+
+    # severity of the glaucoma eyes, by race
+    g = m[m.label == 1]
+    shades = {"Mild": 0.35, "Moderate": 0.65, "Severe": 1.0}
+    left = np.zeros(len(races))
+    for name, lo, hi in MD_BINS:
+        share = np.array([((g.race == r) & (g.md > lo) & (g.md <= hi)).sum() / (g.race == r).sum()
+                          for r in races])
+        a3.barh(range(len(races)), share, left=left, color=INK, alpha=shades[name], label=name,
+                edgecolor="white", height=0.6)
+        for i, v in enumerate(share):
+            if style == "slides" and v > 0.12:
+                a3.text(left[i] + v / 2, i, f"{v:.0%}", ha="center", va="center",
+                        color="white" if shades[name] > 0.5 else INK, fontsize=s["font"] * 0.8)
+        left += share
+    a3.set_yticks(range(len(races)), [r.capitalize() for r in races])
+    a3.invert_yaxis()
+    a3.set(xlim=(0, 1), xlabel="Share of glaucoma eyes", xticks=[0, 0.5, 1])
+    a3.xaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+    a3.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, fontsize=s["font"] * 0.8,
+              handlelength=1, columnspacing=0.8, borderaxespad=0.2)
+    a3.grid(axis="y", visible=False)
+
+    if style == "report":
+        fig.suptitle("Harvard-GF: 3,300 patients, one eye each (severity from visual-field MD: "
+                     "mild > -6, moderate -6 to -12, severe < -12 dB)", x=0.02, ha="left", fontsize=s["font"] * 1.1)
+    fig.tight_layout()
+    save(fig, out, "dataset", s)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--style", default="both", choices=["report", "slides", "both", "deck"],
@@ -503,6 +565,7 @@ def main():
         fig_roc(t, s, out, style)
         fig_fairness(s, out, style)
         fig_risk_coverage(s, out, style)
+        fig_dataset(s, out, style)
         if s.get("deck"):
             json.dump(s["takeaways"], open(f"{out}/takeaways.json", "w"), indent=1, ensure_ascii=False)
         print("saved to", out)
