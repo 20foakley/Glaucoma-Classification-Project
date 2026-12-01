@@ -232,7 +232,7 @@ From `results/summary_ref_*.csv` and `results/team_results.csv`. Deep models: 5 
 |---|---|---|---|---|
 | Logistic regression (12 features) | 0.821 [0.794, 0.848] | 0.063 | – | 0.781 |
 | Logistic regression (no age) | 0.808 [0.779, 0.836] | 0.070 | – | 0.784 |
-| RNFLT CNN (ResNet-18, Veda, `cnn` branch) | 0.846 [0.820, 0.872] | 0.072 | 0.840 | 0.832 (ensemble) |
+| RNFLT CNN (ResNet-18, Veda, `cnn` branch) | 0.846 [0.820, 0.872] | – ‡ | 0.840 | 0.832 (ensemble) |
 | Tab MLP † (9 RNFLT features + age, Freddy) | 0.849 [0.824, 0.873] | 0.035 | – | 0.826 |
 | Tab XGBoost † (9 RNFLT features + age, Freddy) | 0.847 [0.820, 0.870] | 0.051 | – | 0.842 |
 | Concat † (frozen RNFLT CNN + tab MLP embeddings, Freddy) | 0.846 [0.820, 0.870] | 0.031 | – | 0.825 |
@@ -245,6 +245,8 @@ From `results/summary_ref_*.csv` and `results/team_results.csv`. Deep models: 5 
 | **`late_oct3d+rnflt+tab`** (3D + 2D + tabular) | **0.872 [0.848, 0.894]** | 0.050 | **0.869 ± 0.003** | **0.866** |
 
 † Single fit with early stopping on validation loss (our models keep the last epoch). Freddy's tab models use 10 features: ours minus `vcdr` and `cdr_area`. Per-seed test AUROCs of Veda's RNFLT CNN were not reported, so it has only a seed mean.
+
+‡ Every ECE in this README comes from one source: `ece()` in `src/eval/metrics.py` (10 equal-width bins), as run by `scripts/summarize.py` and `scripts/plot_results.py`. Freddy's ECEs give identical values when recomputed from his per-eye predictions this way. Veda's `evaluation/evaluate.py` uses 15 bins, so its numbers are not comparable: it gives 0.039 for `cnn3d` (0.028 here) and 0.072 for her RNFLT CNN. Her per-eye RNFLT CNN predictions were not committed, so that model's ECE cannot be recomputed and is left out.
 
 The late-fusion and GMU models are built from **our own** 5-seed `single_rnflt` (0.842 [0.815, 0.867], ECE 0.069) and `single_tab` (MLP on 12 features, 0.844 [0.818, 0.868], ECE 0.074), trained with the shared recipe. Our end-to-end `concat_rnflt+tab` (0.855 [0.830, 0.879]) appears only in the ablation table below. All three are still built by the pipeline; the table and figures show the teammates' versions instead.
 

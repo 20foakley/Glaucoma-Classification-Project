@@ -57,7 +57,8 @@ def main():
         for b in loo_branches:
             d[f"share_{b}"] = d[f"contrib_{b}"] / total
     d["quality_q"] = pd.qcut(d["zero_frac"].rank(method="first"), 4,
-                             labels=["Q1 cleanest", "Q2", "Q3", "Q4 most missing"])
+                             labels=["Q1 cleanest", "Q2", "Q3", "Q4 most missing"],
+                             retbins=False)
 
     show = gate_cols[:1] if len(gmu_cols) == 2 else gate_cols
     g0 = show[0]

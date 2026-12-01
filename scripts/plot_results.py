@@ -8,11 +8,10 @@ from sklearn.metrics import roc_auc_score, roc_curve
 from src.eval.metrics import ece
 
 SUMMARY = "results/summary_ref_cnn3d.csv"
-TEAM = "results/team_results.csv"   # teammates' results on the same 900 test eyes (scripts/import_team.py)
-# our models that duplicate a teammate's: every figure shows the teammate's version instead
+TEAM = "results/team_results.csv"
 REPLACED_BY_TEAM = {"single_tab": "team_tab_mlp", "single_rnflt": "team_rnflt_cnn",
                     "concat_rnflt+tab": "team_concat"}
-TEAM_FAMILY: dict[str, str] = {}    # filled from TEAM in main()
+TEAM_FAMILY: dict[str, str] = {}
 
 NAME = {
     "late_oct3d+rnflt+tab": "Late fusion: OCT + RNFLT + Tab",
@@ -46,7 +45,7 @@ def family(model):
     return TEAM_FAMILY.get(model) or FAMILY[model.split("_")[0]]
 
 
-def swap(models):
+def swap(models: list[str]) -> list[str]:
     """Replace our models that duplicate a teammate's with the teammate's version."""
     return [REPLACED_BY_TEAM.get(m, m) for m in models]
 
@@ -121,7 +120,6 @@ def headline(fig, s, takeaway: str | None, note):
 
 
 def callout(ax, s, xy, text, xytext, **kw):
-    """Slides only: an arrow from a short label to the point that matters."""
     ax.annotate(text, xy=xy, xytext=xytext, fontsize=s["font"] * 0.85, color=INK, fontweight="bold",
                 arrowprops=dict(arrowstyle="->", color=INK, lw=1.2, shrinkA=2, shrinkB=4),
                 bbox=dict(fc="white", ec="none", alpha=0.9, pad=2), **kw)

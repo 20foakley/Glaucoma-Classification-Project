@@ -1,18 +1,3 @@
-"""Import teammates' results so plot_results.py can show them next to ours.
-
-Reads from the teammates' branches (run `git fetch` first):
-  origin/mlp-cnn-fusion  Freddy: tab MLP / XGBoost (with and without age), frozen RNFLT CNN + tab MLP
-                         embedding fusion. Per-eye predictions and per-race AUROC with 95% CI.
-  origin/cnn             Veda: 2D RNFLT ResNet-18, 5-seed ensemble. Only summary numbers are committed
-                         (no per-eye predictions), so it has no per-race CI and no calibration / ROC curve.
-
-Writes:
-  results/team_results.csv                      one row per model, columns as in summary_ref_*.csv
-  results/preds/team_*_seed0_{val,test}.csv     per-eye predictions in our format (single fits = seed0)
-
-All teammate models were scored on the same official split; the script checks the test eyes and
-labels match ours.
-"""
 import io, json, subprocess
 import pandas as pd
 
@@ -71,10 +56,11 @@ def main():
 
     ens = json.loads(show(VEDA, "results/runs_full_test/ensemble_test.json"))["ensemble"]
     r = dict(model="team_rnflt_cnn", name="Single: RNFLT CNN", family="Single modality", owner="Veda",
-             n_seeds=5, ens_test_auc=ens["auroc"], ci_lo=0.820, ci_hi=0.872, ens_test_ece=ens["ece"])
+             n_seeds=5, ens_test_auc=ens["auroc"], ci_lo=0.820, ci_hi=0.872,
+             ens_test_ece=None)
     for race, key in VEDA_RACES.items():
         r[f"auc_{key}"], r[f"{key}_lo"], r[f"{key}_hi"] = ens[f"auroc_{race}"], None, None
-    r["source"] = f"{VEDA}:results/runs_full_test/ensemble_test.json (AUROC, ECE) and README (overall CI)"
+    r["source"] = f"{VEDA}:results/runs_full_test/ensemble_test.json (AUROC) and README (overall CI)"
     rows.append(r)
 
     pd.DataFrame(rows).to_csv("results/team_results.csv", index=False)
