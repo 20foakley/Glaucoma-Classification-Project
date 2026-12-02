@@ -74,7 +74,7 @@ Run from the repo root. Scripts that import `src` need `PYTHONPATH=.` (or use `p
 | 16. Input ablation | `PYTHONPATH=. python scripts/ablate_inputs.py --model gmu_rnflt+tab --split val` | Reliance on each input vs the gates (`results/ablate_*.txt`) |
 | 17. Fairness | `PYTHONPATH=. python scripts/fairness.py` | Per-race AUROC, calibration, error rates at a val threshold, severity-matched AUROC, per-race paired tests (`results/fairness_*.txt`) |
 | 18. Uncertainty | `PYTHONPATH=. python scripts/uncertainty.py` | Which signal flags wrong predictions, accuracy when abstaining, who gets deferred (`results/uncertainty_*.txt`) |
-| 18b. Teammates' results | `git fetch && python scripts/import_team.py` | `results/team_results.csv` and `results/preds/team_*.csv`: Freddy's and Veda's models from the `mlp-cnn-fusion` and `cnn` branches, in our format (test eyes and labels checked against ours) |
+| 18b. Teammates' results | `git fetch && PYTHONPATH=. python scripts/import_team.py` (needs Veda's 2D CNN probabilities in `data/external/cnn2d/{val,test}/`) | `results/team_results.csv` and `results/preds/team_*.csv`: Freddy's and Veda's models from the `mlp-cnn-fusion` and `cnn` branches, in our format (test eyes and labels checked against ours) |
 | 19. Figures | `PYTHONPATH=. python scripts/plot_results.py` | Report (PDF + PNG) and slide (PNG) versions of every figure in `results/figs/{report,slides}/` |
 
 Steps 5–7 must run before `GFDataset` can be used.
@@ -232,7 +232,7 @@ From `results/summary_ref_*.csv` and `results/team_results.csv`. Deep models: 5 
 |---|---|---|---|---|
 | Logistic regression (12 features) | 0.821 [0.794, 0.848] | 0.063 | – | 0.781 |
 | Logistic regression (no age) | 0.808 [0.779, 0.836] | 0.070 | – | 0.784 |
-| RNFLT CNN (ResNet-18, Veda, `cnn` branch) | 0.846 [0.820, 0.872] | – ‡ | 0.840 | 0.832 (ensemble) |
+| RNFLT CNN (ResNet-18, Veda, `cnn` branch) | 0.846 [0.820, 0.871] | 0.066 ‡ | 0.840 ± 0.004 | 0.832 (ensemble) |
 | Tab MLP † (9 RNFLT features + age, Freddy) | 0.849 [0.824, 0.873] | 0.035 | – | 0.826 |
 | Tab XGBoost † (9 RNFLT features + age, Freddy) | 0.847 [0.820, 0.870] | 0.051 | – | 0.842 |
 | Concat † (frozen RNFLT CNN + tab MLP embeddings, Freddy) | 0.846 [0.820, 0.870] | 0.031 | – | 0.825 |
@@ -244,22 +244,22 @@ From `results/summary_ref_*.csv` and `results/team_results.csv`. Deep models: 5 
 | `late_oct3d+tab` (3D + tabular) | 0.867 [0.844, 0.889] | 0.070 | 0.865 ± 0.003 | 0.857 |
 | **`late_oct3d+rnflt+tab`** (3D + 2D + tabular) | **0.872 [0.848, 0.894]** | 0.050 | **0.869 ± 0.003** | **0.866** |
 
-† Single fit with early stopping on validation loss (our models keep the last epoch). Freddy's tab models use 10 features: ours minus `vcdr` and `cdr_area`. Per-seed test AUROCs of Veda's RNFLT CNN were not reported, so it has only a seed mean.
+† Single fit with early stopping on validation loss (our models keep the last epoch). Freddy's tab models use 10 features: ours minus `vcdr` and `cdr_area`.
 
-‡ Every ECE in this README comes from one source: `ece()` in `src/eval/metrics.py` (10 equal-width bins), as run by `scripts/summarize.py` and `scripts/plot_results.py`. Freddy's ECEs give identical values when recomputed from his per-eye predictions this way. Veda's `evaluation/evaluate.py` uses 15 bins, so its numbers are not comparable: it gives 0.039 for `cnn3d` (0.028 here) and 0.072 for her RNFLT CNN. Her per-eye RNFLT CNN predictions were not committed, so that model's ECE cannot be recomputed and is left out.
+‡ Every ECE in this README comes from one source: `ece()` in `src/eval/metrics.py` (10 equal-width bins), as run by `scripts/summarize.py` and `scripts/plot_results.py`. Freddy's ECEs give identical values when recomputed from his per-eye predictions this way. Veda's `evaluation/evaluate.py` uses 15 bins, so its numbers are not comparable: it gives 0.039 for `cnn3d` (0.028 here) and 0.072 for her RNFLT CNN. Her RNFLT CNN's ECE here (0.066) is recomputed from her per-eye predictions.
 
 The late-fusion and GMU models are built from **our own** 5-seed `single_rnflt` (0.842 [0.815, 0.867], ECE 0.069) and `single_tab` (MLP on 12 features, 0.844 [0.818, 0.868], ECE 0.074), trained with the shared recipe. Our end-to-end `concat_rnflt+tab` (0.855 [0.830, 0.879]) appears only in the ablation table below. All three are still built by the pipeline; the table and figures show the teammates' versions instead.
 
-Paired bootstrap tests (same 900 patients). Tab MLP and concat are Freddy's models. Veda's per-eye RNFLT CNN predictions were not committed, so rows with `single_rnflt` use our RNFLT CNN:
+Paired bootstrap tests (same 900 patients). Tab MLP and concat are Freddy's models; RNFLT CNN is Veda's:
 
 | Comparison | AUROC difference [95% CI] | p |
 |---|---|---|
 | late fusion − Tab MLP | +0.015 [−0.003, +0.031] | 0.10 |
-| late fusion − `single_rnflt` | +0.022 [+0.013, +0.032] | < 0.001 |
+| late fusion − RNFLT CNN | +0.018 [+0.008, +0.028] | 0.001 |
 | GMU − Tab MLP | +0.011 [−0.007, +0.029] | 0.24 |
-| GMU − `single_rnflt` | +0.018 [+0.005, +0.032] | 0.002 |
+| GMU − RNFLT CNN | +0.014 [+0.001, +0.026] | 0.030 |
 | concat − Tab MLP | −0.003 [−0.010, +0.003] | 0.36 |
-| concat − `single_rnflt` | +0.004 [−0.018, +0.029] | 0.72 |
+| concat − RNFLT CNN | 0.000 [−0.022, +0.023] | 0.99 |
 | GMU − concat | +0.014 [−0.004, +0.032] | 0.13 |
 | GMU − late fusion | −0.004 [−0.014, +0.006] | 0.45 |
 | concat − late fusion | −0.018 [−0.035, −0.001] | 0.035 |

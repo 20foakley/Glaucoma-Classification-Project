@@ -46,12 +46,10 @@ def family(model):
 
 
 def swap(models: list[str]) -> list[str]:
-    """Replace our models that duplicate a teammate's with the teammate's version."""
     return [REPLACED_BY_TEAM.get(m, m) for m in models]
 
 
 def with_team(t):
-    """Our summary table without the duplicated models, plus every teammate model."""
     team = pd.read_csv(TEAM).drop(columns=["name", "family", "owner", "source"])
     return pd.concat([t[~t.model.isin(REPLACED_BY_TEAM)], team], ignore_index=True)
 
@@ -100,27 +98,9 @@ def save(fig, out, name, s):
     plt.close(fig)
 
 
-def headline(fig, s, takeaway: str | None, note):
-    """Slides only: bold takeaway on top, muted 'what is plotted' note under everything.
-    In the deck style the takeaway becomes the slide title instead (see save)."""
-    if not takeaway:
-        pass
-    elif s.get("deck"):
-        fig._takeaway = " ".join(takeaway.split())
-    else:
-        fig.suptitle(takeaway, x=0.01, ha="left", fontweight="bold", fontsize=s["font"] * 1.3)
-    fig.tight_layout()
-    fig.canvas.draw()
-    r = fig.canvas.get_renderer()
-    parts = [ax.get_tightbbox(r) for ax in fig.axes]
-    if getattr(fig, "_supxlabel", None) is not None:
-        parts.append(fig._supxlabel.get_window_extent(r))
-    y0 = min(b.y0 for b in parts if b is not None) / fig.bbox.height
-    fig.text(0.01, y0 - 0.015, note, ha="left", va="top", color=MUTED, fontsize=s["font"] * 0.8)
-
-
 def callout(ax, s, xy, text, xytext, **kw):
-    ax.annotate(text, xy=xy, xytext=xytext, fontsize=s["font"] * 0.85, color=INK, fontweight="bold",
+    kw.setdefault("fontsize", s["font"] * 0.85)
+    ax.annotate(text, xy=xy, xytext=xytext, color=INK, fontweight="bold",
                 arrowprops=dict(arrowstyle="->", color=INK, lw=1.2, shrinkA=2, shrinkB=4),
                 bbox=dict(fc="white", ec="none", alpha=0.9, pad=2), **kw)
 
@@ -182,7 +162,7 @@ def fig_auroc_ci(t, s, out, style):
                 f"vs late RNFLT + Tab  {vslate.diff_vs_ref:+.3f}  (p = {vslate.p_vs_ref:.3f})",
                 va="center", fontsize=s["font"] * 0.85, color=INK, linespacing=1.5,
                 bbox=dict(fc="white", ec=GRID, boxstyle="round,pad=0.5"))
-        fig.tight_layout()   # no heading or footnote on this slide figure
+        fig.tight_layout()
     else:
         ax.set_title("AUROC by model (dashed: lower CI of best model)", loc="left")
     save(fig, out, "auroc_ci", s)
@@ -212,11 +192,7 @@ def fig_auroc_race(t, s, out, style, n_by_race):
         ax.text(0.938, pos[-1] - 0.1,
                 f"Best model:\nBlack {top.auc_black:.2f}\nvs White {top.auc_white:.2f}",
                 va="center", fontsize=s["font"] * 0.85, fontweight="bold", color=INK)
-        lowest = all((t.auc_black < t.auc_asian) & (t.auc_black < t.auc_white))
-        headline(fig, s, "Black patients get the lowest AUROC" + (" with every model" if lowest else ""),
-                 "Test set, AUROC computed within each race group (300 eyes each), 95% bootstrap CI. "
-                 "Tab MLP / XGBoost and Concat are single fits;\nall other models are 5-seed ensembles. "
-                 "RNFLT CNN: only per-group AUROC was reported, so it has no CI.")
+        fig.tight_layout()
     else:
         ax.set_title("AUROC by race: Black patients lowest for every model", loc="left",
                      pad=s["font"] * 2.6)
@@ -228,9 +204,13 @@ GMU = [("gmu_rnflt+tab", "GMU"), ("gmu_rnflt+tab_pd15", "GMU + modality dropout"
 
 
 def fig_gate_reliance(s, out, style):
-    fig, axes = plt.subplots(len(GMU), 2, sharex=True, sharey=True,
-                             figsize=(s["w"] * (0.85 if style == "report" else 0.75),
-                                      s["w"] * (0.8 if style == "report" else 0.6)))
+    row = style == "slides"
+    if row:
+        fig, flat = plt.subplots(1, 2 * len(GMU), sharex=True, sharey=True, figsize=(s["w"], s["w"] * 0.31))
+        axes = flat.reshape(len(GMU), 2)
+    else:
+        fig, axes = plt.subplots(len(GMU), 2, sharex=True, sharey=True,
+                                 figsize=(s["w"] * 0.85, s["w"] * 0.8))
     rho_of = {}
     for i, (model, title) in enumerate(GMU):
         d = pd.read_csv(f"results/ablate_{model}_test.csv")
@@ -248,19 +228,27 @@ def fig_gate_reliance(s, out, style):
             ax.text(0.97, 0.03,
                     f"{'ρ' if style == 'slides' else 'rho'} = {np.mean(rhos):+.2f} ± {np.std(rhos):.2f}\n"
                     f"mean gate {a.gate.mean():.2f}, reliance {a.share.mean():.2f}",
-                    transform=ax.transAxes, va="bottom", ha="right", fontsize=s["font"] * 0.85,
+                    transform=ax.transAxes, va="bottom", ha="right",
+                    fontsize=s["font"] * (0.7 if row else 0.85),
                     bbox=dict(fc="white", ec="none", alpha=0.8, pad=1.5))
-            if i == 0:
-                ax.set_title(f"{'Healthy' if lab == 0 else 'Glaucoma'} (label {lab}, n={len(a)})")
-            if j == 0:
-                ax.set_ylabel(f"{title}\nmeasured RNFLT reliance")
-            if i == len(GMU) - 1:
+            eyes = f"{'Healthy' if lab == 0 else 'Glaucoma'} eyes (n={len(a)})"
+            if row:
+                ax.set_title(f"{title}\n{eyes}", fontsize=s["font"] * 0.9)
                 ax.set_xlabel("Gate weight on RNFLT")
+                if i == 0 and j == 0:
+                    ax.set_ylabel("Measured RNFLT reliance")
+            else:
+                if i == 0:
+                    ax.set_title(f"{'Healthy' if lab == 0 else 'Glaucoma'} (label {lab}, n={len(a)})")
+                if j == 0:
+                    ax.set_ylabel(f"{title}\nmeasured RNFLT reliance")
+                if i == len(GMU) - 1:
+                    ax.set_xlabel("Gate weight on RNFLT")
             ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal")
     if style == "slides":
         callout(axes[0, 0], s, (0.15, 0.88), "Gate favours Tab,\nbut the model\nrelies on RNFLT",
-                (0.42, 0.33), va="center")
-        fig.tight_layout()   # no heading or footnote on this slide figure
+                (0.3, 0.42), va="center", fontsize=s["font"] * 0.75)
+        fig.tight_layout()
     else:
         fig.suptitle("Gate vs measured reliance (share of logit change when RNFLT is ablated)",
                      x=0.02, ha="left", fontsize=s["font"] * 1.1)
@@ -269,14 +257,14 @@ def fig_gate_reliance(s, out, style):
 
 
 # 4. Calibration
-CALIB = swap(["late_oct3d+rnflt+tab", "late_rnflt+tab", "gmu_rnflt+tab_pd15",
-              "concat_rnflt+tab", "single_tab", "logreg_all12"])
+CALIB = swap(["late_oct3d+rnflt+tab", "late_rnflt+tab", "gmu_rnflt+tab_pd15", "concat_rnflt+tab",
+              "cnn3d", "single_rnflt", "single_tab", "logreg_all12"])
 
 
 def fig_calibration(s, out, style):
-    ncol = 3
+    ncol = 4
     fig, axes = plt.subplots(2, ncol, sharex=True, sharey=True,
-                             figsize=(s["w"], s["w"] * (0.68 if style == "report" else 0.5)))
+                             figsize=(s["w"], s["w"] * (0.6 if style == "report" else 0.42)))
     eces = {m: ece(ensemble(m).label.to_numpy(), ensemble(m).prob.to_numpy()) for m in CALIB}
     best_m = min(eces, key=lambda m: eces[m])
     for ax, model in zip(axes.flat, CALIB):
@@ -289,23 +277,16 @@ def fig_calibration(s, out, style):
         ax.plot([0, 1], [0, 1], color=MUTED, lw=0.8, ls="--")
         ax.errorbar(mean_p, frac, yerr=err, color=c, lw=s["lw"], marker="o", ms=s["ms"] * 0.8,
                     mec="white", mew=0.8, capsize=0, elinewidth=s["lw"] * 0.5)
-        ax.set_title(NAME[model].replace(": ", ":\n", 1) if style == "report" else NAME[model],
+        ax.set_title(NAME[model].replace("modality dropout", "dropout").replace(": ", ":\n", 1),
                      fontsize=s["font"] * 0.95, loc="left")
         star = style == "slides" and model == best_m
         ax.text(0.97, 0.04, f"ECE {ece(y, p):.3f}" + (" (best)" if star else ""), transform=ax.transAxes,
                 ha="right", fontsize=s["font"] * 0.9, fontweight="bold" if star else "normal")
         ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal")
-    for ax in axes[-1]:
-        ax.set_xlabel("Predicted probability")
-    for ax in axes[:, 0]:
-        ax.set_ylabel("Observed glaucoma rate")
+    fig.supxlabel("Predicted probability", fontsize=s["font"])
+    fig.supylabel("Observed glaucoma rate", fontsize=s["font"])
     if style == "slides":
-        lo, hi = min(eces.values()), max(eces.values())
-        headline(fig, s, f"All models are reasonably calibrated (ECE {lo:.3f}–{hi:.3f}); "
-                         f"{NAME[best_m].split(':')[0]} is best",
-                 "Test set. Dot = one of 10 equal-size bins, bar = 95% CI, dashed = perfect calibration. "
-                 "ECE = average gap between predicted and observed rate.\nConcat and Tab MLP are single "
-                 "fits; the other models are 5-seed ensembles.")
+        fig.tight_layout()
     else:
         fig.suptitle("Calibration on test (10 equal-count bins, 95% binomial CI; Concat and Tab MLP are single fits)",
                      x=0.02, ha="left", fontsize=s["font"] * 1.1)
@@ -314,7 +295,8 @@ def fig_calibration(s, out, style):
 
 
 # 5. ROC curves of the headline models
-ROC = swap(["late_oct3d+rnflt+tab", "gmu_rnflt+tab_pd15", "cnn3d", "single_tab", "logreg_all12"])
+ROC = swap(["late_oct3d+rnflt+tab", "gmu_rnflt+tab_pd15", "cnn3d", "single_rnflt", "single_tab",
+            "logreg_all12"])
 
 
 def fig_roc(t, s, out, style):
@@ -322,13 +304,13 @@ def fig_roc(t, s, out, style):
     fig, ax = plt.subplots(figsize=(side * 1.15, side))
     ax.plot([0, 1], [0, 1], color=MUTED, lw=0.8, ls="--")
     auc = t.set_index("model").ens_test_auc
-    seen = set()
+    seen: dict[str, int] = {}
     for model in ROC:
         e = ensemble(model)
         fpr, tpr, _ = roc_curve(e.label, e.prob)
         fam = family(model)
-        ls = "-" if fam not in seen else ":"
-        seen.add(fam)
+        ls = ["-", ":", "--"][seen.get(fam, 0)]
+        seen[fam] = seen.get(fam, 0) + 1
         ax.plot(fpr, tpr, color=FAM_COLOR[fam], lw=s["lw"], ls=ls,
                 label=f"{NAME[model]} ({auc[model]:.3f})")
     ax.set(xlabel="False positive rate", ylabel="True positive rate", xlim=(0, 1), ylim=(0, 1.01))
@@ -341,9 +323,7 @@ def fig_roc(t, s, out, style):
         ax.plot(fpr, tpr, "o", color=INK, ms=s["ms"] * 1.2, mec="white", mew=1.2, zorder=5)
         callout(ax, s, (fpr, tpr), f"Chosen threshold:\ncatches {tpr:.0%} of glaucoma,\n"
                                    f"{fpr:.0%} false alarms", (0.3, 0.6), va="center")
-        headline(fig, s, f"Best model catches {tpr:.0%} of glaucoma\nat {fpr:.0%} false alarms",
-                 "Test set; Tab MLP is a single fit, the rest 5-seed ensembles.\nThreshold chosen on validation "
-                 "(Youden's J) for the best model. Dashed = random guessing.")
+        fig.tight_layout()
     else:
         ax.set_title("ROC curves (test; Tab MLP is a single fit, others seed ensembles)", loc="left")
     save(fig, out, "roc", s)
@@ -402,7 +382,7 @@ def fig_fairness(s, out, style):
         others = [mild_of[r] for r in RACES if r != "black"]
         callout(a2, s, (0, mild_of["black"]), f"Mild disease: gap of\n{min(others) - mild_of['black']:.2f} or more",
                 (0.35, 0.72), va="center")
-        fig.tight_layout()   # no heading or footnote on this slide figure
+        fig.tight_layout()
     else:
         fig.suptitle(f"Fairness of the best model ({NAME[BEST]}, test, 300 per race)",
                      x=0.02, ha="left", fontsize=s["font"] * 1.1)
@@ -466,10 +446,7 @@ def fig_risk_coverage(s, out, style):
         callout(a2, s, (0.5, at_half["black"]),
                 f"At 50%: Black {at_half['black']:.0%}\nvs {min(rest):.0%}–{max(rest):.0%}",
                 (0.62, 0.225), va="center")
-        headline(fig, s, "Deferring uncertain cases cuts errors, but Black patients stay the most error-prone",
-                 f"Best model ({NAME[BEST]}), test set. The model decides the most certain patients and "
-                 "defers the rest. Seed / modality disagreement = SD across\nthe 5 seeds / across the "
-                 "3 single-input models.")
+        fig.tight_layout()
     else:
         fig.suptitle(f"Risk-coverage on test ({NAME[BEST]})", x=0.02, ha="left", fontsize=s["font"] * 1.1)
         fig.tight_layout()
