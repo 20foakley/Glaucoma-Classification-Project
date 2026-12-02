@@ -273,16 +273,17 @@ Paired bootstrap tests (same 900 patients). Tab MLP and concat are Freddy's mode
 | 3D + tab − `cnn3d` | +0.014 [+0.004, +0.023] | 0.006 |
 | 3D + 2D − `cnn3d` | +0.011 [−0.002, +0.023] | 0.099 |
 | `cnn3d` − late fusion (2D + tab) | −0.011 [−0.029, +0.006] | 0.21 |
-| `single_tab` − `single_rnflt` | +0.002 [−0.022, +0.028] | 0.87 |
-| logistic regression (12) − `single_tab` | −0.023 [−0.037, −0.010] | 0.002 |
+| Tab MLP − RNFLT CNN | +0.003 [−0.020, +0.026] | 0.80 |
+| `cnn3d` − RNFLT CNN | +0.007 [−0.014, +0.027] | 0.51 |
+| 3D + 2D + tab − RNFLT CNN | +0.026 [+0.014, +0.038] | < 0.001 |
 
-AUROC by race (ensemble, test):
+AUROC by race (ensemble, test; Tab MLP and concat are Freddy's single fits, RNFLT CNN is Veda's):
 
 | Model | Asian | Black | White |
 |---|---|---|---|
-| `single_rnflt` | 0.866 | 0.787 | 0.852 |
-| `single_tab` | 0.880 | 0.790 | 0.868 |
-| `concat_rnflt+tab` | 0.885 [0.848, 0.922] | 0.795 [0.744, 0.843] | 0.875 [0.836, 0.910] |
+| RNFLT CNN | 0.873 [0.831, 0.912] | 0.798 [0.749, 0.845] | 0.851 [0.805, 0.892] |
+| Tab MLP | 0.875 [0.833, 0.914] | 0.793 [0.741, 0.840] | 0.880 [0.840, 0.915] |
+| Concat | 0.877 [0.835, 0.915] | 0.784 [0.732, 0.833] | 0.881 [0.841, 0.916] |
 | `gmu_rnflt+tab` | 0.888 [0.849, 0.926] | 0.804 [0.755, 0.851] | 0.871 [0.830, 0.906] |
 | `gmu_rnflt+tab_pd15` | 0.891 [0.854, 0.927] | 0.810 [0.762, 0.856] | 0.862 [0.819, 0.898] |
 | `late_rnflt+tab` | 0.892 [0.854, 0.926] | 0.803 [0.753, 0.849] | 0.885 [0.847, 0.918] |
