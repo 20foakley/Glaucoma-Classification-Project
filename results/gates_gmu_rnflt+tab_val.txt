@@ -1,0 +1,83 @@
+gmu_rnflt+tab  split=val  seeds=5  patients=300
+
+1. Spearman correlation (rho, p-value) of each gate with (all patients, seed-averaged):
+  gate_rnflt     vs entropy    rho -0.618  p 5.31e-33
+  gate_rnflt     vs prob_std   rho -0.346  p 7.27e-10
+  gate_rnflt     vs zero_frac  rho +0.286  p 4.64e-07
+  gate_rnflt     vs md         rho -0.572  p 1.98e-27
+  (md: more negative = worse vision loss; analysis variable only)
+  The gate tracks the label, so these mix label and within-label effects; see 1b.
+
+1a. Per-seed Spearman, gate vs entropy (each seed's own prediction):
+    gate_rnflt: [-0.734 -0.625 -0.606 -0.559 -0.617]  mean -0.628 ± 0.057
+    mean gate_rnflt per seed: [0.576 0.591 0.611 0.528 0.493]
+
+1b. Within each label (removes the label effect):
+    label 0 (n=124)  gate_rnflt vs entropy   rho +0.130  p 0.149
+    label 0 (n=124)  gate_rnflt vs md        rho -0.062  p 0.493
+    label 0 (n=124)  gate_rnflt vs zero_frac rho +0.055  p 0.543
+    label 1 (n=176)  gate_rnflt vs entropy   rho -0.825  p 5.71e-45
+    label 1 (n=176)  gate_rnflt vs md        rho -0.327  p 9.14e-06
+    label 1 (n=176)  gate_rnflt vs zero_frac rho +0.265  p 0.000378
+
+1c. When the model is unsure, does the gate split its weight more evenly?
+    (gate_entropy: 0 = all weight on one branch, 0.69 = even split)
+    mean gate_entropy 0.382
+    gate_entropy vs entropy    rho +0.791  p 1.33e-65
+    gate_entropy vs prob_std   rho +0.762  p 2.72e-58
+
+3. How well does each uncertainty signal flag wrong predictions? (AUROC, 0.5 = useless)
+  entropy      0.751
+  prob_std     0.685
+  gate_entropy 0.701
+
+mean gate_rnflt by label:
+        mean  count
+label              
+0      0.325    124
+1      0.726    176 
+
+mean gate_rnflt by race:
+        mean  count
+race               
+asian  0.520    100
+black  0.646    100
+white  0.513    100 
+
+mean gate_rnflt by quality_q:
+                  mean  count
+quality_q                    
+Q1 cleanest      0.485     75
+Q2               0.438     75
+Q3               0.592     75
+Q4 most missing  0.725     75 
+
+mean gate_rnflt by wrong:
+        mean  count
+wrong              
+0      0.605    228
+1      0.417     72 
+
+mean gate_rnflt by race x label (removes the label effect):
+label      0      1
+race               
+asian  0.291  0.701
+black  0.427  0.745
+white  0.290  0.727 
+
+mean gate_rnflt by quality x label:
+label                0      1
+quality_q                    
+Q1 cleanest      0.316  0.668
+Q2               0.289  0.591
+Q3               0.311  0.779
+Q4 most missing  0.447  0.807 
+
+glaucoma eyes only: mean gate_rnflt by severity
+           mean  count
+severity              
+severe    0.845     44
+moderate  0.758     51
+mild      0.640     81 
+
+per-patient table: results/gates_gmu_rnflt+tab_val.csv

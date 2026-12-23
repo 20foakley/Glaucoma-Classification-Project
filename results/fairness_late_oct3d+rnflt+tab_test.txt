@@ -1,0 +1,81 @@
+late_oct3d+rnflt+tab  split=test  n=900  threshold (Youden on val) = 0.469
+
+1. Discrimination and calibration by race
+         n  glaucoma_rate  AUROC     lo     hi    ECE  mean_prob    TPR    FNR    FPR    PPV  flagged
+race                                                                                                 
+asian  300          0.480  0.899  0.861  0.932  0.090      0.521  0.806  0.194  0.154  0.829    0.467
+black  300          0.633  0.812  0.763  0.858  0.053      0.596  0.795  0.205  0.300  0.821    0.613
+white  300          0.517  0.894  0.856  0.926  0.106      0.530  0.800  0.200  0.186  0.821    0.503 
+
+   mean_prob vs glaucoma_rate: above = over-predicts glaucoma for that group
+   FNR = missed glaucoma (the clinically worse error); FPR = false alarms
+
+2. AUROC gap, each group vs everyone else (95% CI; 0 inside = no clear gap)
+   asian  +0.042 [-0.007, +0.087]
+   black  -0.084 [-0.139, -0.033]
+   white  +0.034 [-0.012, +0.077]
+   equalized-odds gaps: TPR max-min 0.011, FPR max-min 0.146
+
+3. Is the gap explained by severity or scan quality?
+   severity mix of glaucoma eyes by race:
+severity  severe  moderate   mild
+race                             
+asian      0.243     0.312  0.444
+black      0.226     0.295  0.479
+white      0.200     0.290  0.510
+
+   AUROC per race, healthy eyes vs glaucoma eyes of one severity only:
+        mild  moderate  severe
+asian  0.863     0.878   0.990
+black  0.738     0.827   0.952
+white  0.854     0.924   0.953
+   glaucoma eyes per cell:
+severity  severe  moderate  mild
+race                            
+asian         35        45    64
+black         43        56    91
+white         31        45    79
+   (if Black is lower even at the same severity, severity mix is not the explanation)
+
+   scan quality (zero_frac) by race:
+        mean  median
+race                
+asian  0.046   0.025
+black  0.051   0.024
+white  0.035   0.024 
+
+4. Calibration table by race (predicted vs observed, 5 equal-width bins)
+              label              prob            
+race          asian black white asian black white
+bin                                              
+(-0.001, 0.2]  0.04  0.38  0.04  0.18  0.18  0.19
+(0.2, 0.4]     0.18  0.35  0.25  0.29  0.28  0.28
+(0.4, 0.6]     0.42  0.51  0.45  0.49  0.49  0.48
+(0.6, 0.8]     0.86  0.71  0.71  0.69  0.70  0.69
+(0.8, 1.0]     0.95  0.95  0.98  0.92  0.92  0.91 
+
+5. Does late_oct3d+rnflt+tab help any group? Paired AUROC difference vs each reference
+   vs late_rnflt+tab  all    +0.008 [+0.002, +0.014]  p 0.011
+   vs late_rnflt+tab  asian  +0.007 [-0.003, +0.018]  p 0.215
+   vs late_rnflt+tab  black  +0.010 [-0.002, +0.022]  p 0.112
+   vs late_rnflt+tab  white  +0.009 [-0.002, +0.021]  p 0.096
+
+   vs cnn3d           all    +0.019 [+0.007, +0.031]  p 0.003
+   vs cnn3d           asian  +0.026 [+0.006, +0.046]  p 0.007
+   vs cnn3d           black  +0.009 [-0.014, +0.032]  p 0.453
+   vs cnn3d           white  +0.022 [+0.000, +0.045]  p 0.041
+
+6. Is the gap in every input? AUROC by race for each single-input model
+       cnn3d  single_rnflt  single_tab  late_oct3d+rnflt+tab
+asian  0.873         0.866       0.880                 0.899
+black  0.804         0.787       0.790                 0.812
+white  0.872         0.852       0.868                 0.894
+
+   mean predicted probability for healthy eyes (higher = more glaucoma-like):
+       cnn3d  single_rnflt  single_tab  late_oct3d+rnflt+tab
+race                                                        
+asian  0.321         0.277       0.385                 0.327
+black  0.393         0.412       0.421                 0.409
+white  0.290         0.292       0.424                 0.335
+   (if every input is lower for the same group, fusing them cannot close the gap)
+

@@ -1,0 +1,38 @@
+gmu_rnflt+tab  split=test  seeds=[0, 1, 2, 3, 4]  patients=900
+replacement: training-set mean of each input
+
+1. AUROC with each input replaced by its training mean (per-seed mean ± SD):
+   full          +0.851 ± 0.003
+   without rnflt +0.746 ± 0.053
+   without tab   +0.837 ± 0.002
+
+2. How much each input moves the prediction, |logit(full) - logit(without it)|:
+   effect_rnflt  mean 2.130   share_rnflt mean 0.844
+   effect_tab    mean 0.349   share_tab mean 0.156
+
+3. Is the gate faithful? Spearman(gate_rnflt, share_rnflt) per seed (1 = same ranking of patients):
+   all patients  [0.445 0.157 0.239 0.599 0.649]  mean +0.418 ± 0.193
+   label 0       [ 0.199 -0.116  0.029  0.053  0.054]  mean +0.044 ± 0.100
+   label 1       [0.671 0.517 0.433 0.824 0.867]  mean +0.662 ± 0.168
+   mean gate_rnflt 0.531   mean share_rnflt 0.844   mean |gate - share| 0.362
+   mean gate_rnflt: full 0.531 -> with rnflt removed 0.769  (a sensible gate moves weight away from the removed input)
+   mean gate_tab: full 0.469 -> with tab removed 0.469  (a sensible gate moves weight away from the removed input)
+
+4. Reliance by group: mean share_rnflt (and gate_rnflt) by race x label:
+      gate_rnflt        share_rnflt       
+label          0      1           0      1
+race                                      
+asian      0.260  0.753       0.852  0.882
+black      0.385  0.731       0.828  0.865
+white      0.281  0.692       0.811  0.817 
+
+   by scan quality x label:
+                gate_rnflt        share_rnflt       
+label                    0      1           0      1
+quality_q                                           
+Q1 cleanest          0.285  0.712       0.861  0.855
+Q2                   0.263  0.577       0.820  0.823
+Q3                   0.310  0.673       0.810  0.826
+Q4 most missing      0.396  0.851       0.843  0.893 
+
+per-patient table: results/ablate_gmu_rnflt+tab_test.csv

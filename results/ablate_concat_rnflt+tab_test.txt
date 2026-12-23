@@ -1,0 +1,30 @@
+concat_rnflt+tab  split=test  seeds=[0, 1, 2, 3, 4]  patients=900
+replacement: training-set mean of each input
+
+1. AUROC with each input replaced by its training mean (per-seed mean ± SD):
+   full          +0.850 ± 0.001
+   without rnflt +0.827 ± 0.005
+   without tab   +0.819 ± 0.005
+
+2. How much each input moves the prediction, |logit(full) - logit(without it)|:
+   effect_rnflt  mean 2.296   share_rnflt mean 0.685
+   effect_tab    mean 0.811   share_tab mean 0.315
+
+4. Reliance by group: mean share_rnflt (and gate_rnflt) by race x label:
+      share_rnflt       
+label           0      1
+race                    
+asian       0.883  0.531
+black       0.829  0.567
+white       0.842  0.526 
+
+   by scan quality x label:
+                share_rnflt       
+label                     0      1
+quality_q                         
+Q1 cleanest           0.886  0.557
+Q2                    0.862  0.663
+Q3                    0.827  0.559
+Q4 most missing       0.830  0.460 
+
+per-patient table: results/ablate_concat_rnflt+tab_test.csv

@@ -1,0 +1,45 @@
+1. What is in each split
+          n  glaucoma_rate     age     md  zero_frac_mean  zero_frac_median
+split                                                                      
+test    900          0.543  59.399 -4.735           0.044             0.024
+train  2100          0.516  58.420 -4.580           0.042             0.024
+val     300          0.587  63.300 -5.249           0.057             0.025 
+
+patients by race:
+race   asian  black  white
+split                     
+test     300    300    300
+train    700    700    700
+val      100    100    100 
+
+glaucoma rate by race:
+race   asian  black  white
+split                     
+test   0.480  0.633  0.517
+train  0.471  0.606  0.470
+val    0.560  0.690  0.510
+(md is more negative = worse vision loss; a split with worse md has more severe, usually easier, glaucoma cases)
+
+glaucoma eyes by severity (share within split):
+md     severe (md<-12)  moderate  mild (md>-6)
+split                                         
+test             0.223     0.299         0.479
+train            0.228     0.316         0.456
+val              0.250     0.290         0.460 
+
+mean md, healthy (0) vs glaucoma (1):
+label     0     1
+split            
+test  -0.02 -8.69
+train -0.01 -8.87
+val    0.01 -8.95 
+
+2. Official split (gboost, trained on train)
+   val AUROC 0.825   test AUROC 0.842   gap +0.017
+
+3. Repeated 5-fold CV on train + val (2400 patients, 25 folds, about 480 held out each time)
+   held-out AUROC: mean 0.805  std 0.014  range [0.784, 0.834]  middle 90% [0.786, 0.830]
+   same fold models on the fixed test set: mean 0.837  std 0.003
+   official val AUROC 0.825 is inside the expected 90% band for 300 patients [0.777, 0.834]
+   official test AUROC 0.842 is OUTSIDE the expected 90% band for 900 patients [0.789, 0.822]
+   inside = the gap is ordinary split-to-split noise; OUTSIDE = that split really differs (check part 1: glaucoma rate, md, race mix, zero_frac)

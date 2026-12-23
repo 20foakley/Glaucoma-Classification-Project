@@ -1,0 +1,93 @@
+gmu_rnflt+tab_pd15  split=val  seeds=5  patients=300
+
+1. Spearman correlation (rho, p-value) of each gate with (all patients, seed-averaged):
+  gate_rnflt     vs entropy    rho -0.667  p 6.12e-40
+  gate_rnflt     vs prob_std   rho -0.374  p 2.27e-11
+  gate_rnflt     vs zero_frac  rho +0.263  p 3.92e-06
+  gate_rnflt     vs md         rho -0.503  p 1.2e-20
+  (md: more negative = worse vision loss; analysis variable only)
+  The gate tracks the label, so these mix label and within-label effects; see 1b.
+
+1a. Per-seed Spearman, gate vs entropy (each seed's own prediction):
+    gate_rnflt: [-0.575 -0.617 -0.603 -0.641 -0.753]  mean -0.638 ± 0.061
+    mean gate_rnflt per seed: [0.675 0.755 0.752 0.718 0.734]
+
+1b. Within each label (removes the label effect):
+    label 0 (n=124)  gate_rnflt vs entropy   rho -0.197  p 0.0286
+    label 0 (n=124)  gate_rnflt vs md        rho +0.001  p 0.987
+    label 0 (n=124)  gate_rnflt vs zero_frac rho +0.027  p 0.766
+    label 1 (n=176)  gate_rnflt vs entropy   rho -0.785  p 5.54e-38
+    label 1 (n=176)  gate_rnflt vs md        rho -0.312  p 2.45e-05
+    label 1 (n=176)  gate_rnflt vs zero_frac rho +0.259  p 0.000525
+
+1c. When the model is unsure, does the gate split its weight more evenly?
+    (gate_entropy: 0 = all weight on one branch, 0.69 = even split)
+    mean gate_entropy 0.463
+    gate_entropy vs entropy    rho +0.654  p 5.97e-38
+    gate_entropy vs prob_std   rho +0.392  p 1.89e-12
+
+2. Sanity check: gates vs leave-one-out contribution (prob_no_<branch>)
+   For GMU with a linear head, share = gate by construction, so agreement checks the code; it is NOT evidence that the gates are faithful (see ablate_inputs.py).
+  gate_rnflt     vs contrib_rnflt  rho +0.753  p 3.39e-56
+  gate_tab       vs contrib_tab    rho +0.719  p 6.01e-49
+  Same scale (gate vs share of the total contribution, both 0..1):
+  gate_rnflt     vs share_rnflt  rho +0.992  p 2.96e-267  mean gate 0.727  mean share 0.734  mean |gate - share| 0.021
+  gate_tab       vs share_tab    rho +0.992  p 2.96e-267  mean gate 0.273  mean share 0.266  mean |gate - share| 0.021
+  (rho = do they rank patients the same way; mean |gate - share| = do the values themselves match)
+
+3. How well does each uncertainty signal flag wrong predictions? (AUROC, 0.5 = useless)
+  entropy      0.712
+  prob_std     0.635
+  gate_entropy 0.668
+  gap          0.566
+
+mean gate_rnflt by label:
+        mean  count
+label              
+0      0.617    124
+1      0.804    176 
+
+mean gate_rnflt by race:
+        mean  count
+race               
+asian  0.710    100
+black  0.747    100
+white  0.724    100 
+
+mean gate_rnflt by quality_q:
+                  mean  count
+quality_q                    
+Q1 cleanest      0.708     75
+Q2               0.638     75
+Q3               0.758     75
+Q4 most missing  0.804     75 
+
+mean gate_rnflt by wrong:
+        mean  count
+wrong              
+0      0.759    234
+1      0.614     66 
+
+mean gate_rnflt by race x label (removes the label effect):
+label      0      1
+race               
+asian  0.586  0.806
+black  0.624  0.802
+white  0.640  0.805 
+
+mean gate_rnflt by quality x label:
+label                0      1
+quality_q                    
+Q1 cleanest      0.648  0.773
+Q2               0.563  0.715
+Q3               0.624  0.847
+Q4 most missing  0.653  0.848 
+
+glaucoma eyes only: mean gate_rnflt by severity
+           mean  count
+severity              
+severe    0.858     44
+moderate  0.818     51
+mild      0.766     81 
+
+per-patient table: results/gates_gmu_rnflt+tab_pd15_val.csv
